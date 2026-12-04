@@ -5,6 +5,7 @@ on:
     - cron: '0 12 * * *'
       timezone: Europe/Madrid
   workflow_dispatch:
+  workflow_call:
 
 permissions: {}
 
@@ -68,13 +69,14 @@ jobs:
               catalog = json.loads(raw)
               validate_catalog(catalog)
               generated = read_instant(catalog['generatedAt']).astimezone(madrid)
-              sys.exit(0 if generated.date() == datetime.now(madrid).date() else 1)
+              noon = datetime.now(madrid).replace(hour=12, minute=0, second=0, microsecond=0)
+          sys.exit(0 if generated.date() == noon.date() and generated >= noon else 1)
           except (OSError, ValueError) as error:
               print(f'No se pudo validar el catálogo existente: {error}')
               sys.exit(1)
           PY
           then
-            echo 'El catálogo de hoy ya está publicado.'
+            echo 'El catálogo de mediodía ya está publicado.'
             echo 'publish=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
