@@ -70,7 +70,7 @@ jobs:
               validate_catalog(catalog)
               generated = read_instant(catalog['generatedAt']).astimezone(madrid)
               noon = datetime.now(madrid).replace(hour=12, minute=0, second=0, microsecond=0)
-          sys.exit(0 if generated.date() == noon.date() and generated >= noon else 1)
+              sys.exit(0 if generated.date() == noon.date() and generated >= noon else 1)
           except (OSError, ValueError) as error:
               print(f'No se pudo validar el catálogo existente: {error}')
               sys.exit(1)
