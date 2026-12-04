@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: '17 6 * * *'
       timezone: Europe/Madrid
+    - cron: '53 10 * * *'
+      timezone: Europe/Madrid
   workflow_dispatch:
 
 permissions: {}
@@ -17,6 +19,8 @@ jobs:
     if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 130
+    outputs:
+      publish: ${{ steps.catalog.outputs.publish }}
     permissions:
       contents: read
       pages: read
@@ -40,16 +44,49 @@ jobs:
         id: pages
         uses: actions/configure-pages@v5
       - name: Actualizar y validar el JSON
+        id: catalog
         working-directory: ${{ steps.source.outputs.root }}
         env:
           PAGES_URL: ${{ steps.pages.outputs.base_url }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          python3 scripts/publish_catalog.py --previous-url "${PAGES_URL%/}/official-plans.json" --output "$RUNNER_TEMP/pequeruta-pages/official-plans.json"
-          printf 'Catálogo HTTPS: %s/official-plans.json\n' "${PAGES_URL%/}"
+          catalog_url="${PAGES_URL%/}/official-plans.json"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && PYTHONPATH=scripts python3 - "$catalog_url" <<'PY'
+          import json
+          import sys
+          from datetime import datetime
+          from urllib.request import Request, urlopen
+          from zoneinfo import ZoneInfo
+
+          from publish_catalog import MAX_BYTES, read_instant, validate_catalog
+
+          madrid = ZoneInfo('Europe/Madrid')
+          try:
+              request = Request(sys.argv[1], headers={'Accept': 'application/json', 'Cache-Control': 'no-cache'})
+              with urlopen(request, timeout=20) as response:
+                  raw = response.read(MAX_BYTES + 1)
+              if len(raw) > MAX_BYTES:
+                  raise ValueError('Catálogo demasiado grande')
+              catalog = json.loads(raw)
+              validate_catalog(catalog)
+              generated = read_instant(catalog['generatedAt']).astimezone(madrid)
+              sys.exit(0 if generated.date() == datetime.now(madrid).date() else 1)
+          except (OSError, ValueError) as error:
+              print(f'No se pudo validar el catálogo existente: {error}')
+              sys.exit(1)
+          PY
+          then
+            echo 'El catálogo de hoy ya está publicado.'
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 scripts/publish_catalog.py --previous-url "$catalog_url" --output "$RUNNER_TEMP/pequeruta-pages/official-plans.json"
+          printf 'Catálogo HTTPS: %s\n' "$catalog_url"
           # Pages requiere un documento de entrada en la raíz.
           printf '%s\n' '<!doctype html><html lang="es"><meta charset="utf-8"><title>Catálogo de PequeRuta</title><a href="./official-plans.json">Catálogo JSON</a></html>' > "$RUNNER_TEMP/pequeruta-pages/index.html"
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
       - name: Empaquetar el catálogo y su enlace
+        if: steps.catalog.outputs.publish == 'true'
         uses: actions/upload-pages-artifact@v4
         with:
           path: ${{ runner.temp }}/pequeruta-pages
@@ -57,6 +94,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: build
+    if: needs.build.outputs.publish == 'true'
     permissions:
       pages: write
       id-token: write
