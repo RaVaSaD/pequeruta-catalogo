@@ -1,0 +1,14 @@
+name: Comprobar el programador de GitHub Actions
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: date -u
