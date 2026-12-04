@@ -51,7 +51,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           catalog_url="${PAGES_URL%/}/official-plans.json"
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && PYTHONPATH=scripts python3 - "$catalog_url" <<'PY'
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && PYTHONPATH=scripts python3 - "$catalog_url?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" <<'PY'
           import json
           import sys
           from datetime import datetime
