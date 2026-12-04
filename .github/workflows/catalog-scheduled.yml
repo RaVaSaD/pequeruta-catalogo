@@ -1,0 +1,16 @@
+name: Actualizar catálogo de PequeRuta en horario programado
+
+on:
+  schedule:
+    # Ventana de prueba del 4 de diciembre, en UTC.
+    - cron: '7,17,27,37,47,57 11-13 4 12 *'
+
+permissions: {}
+
+jobs:
+  publish:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/catalog-pages.yml
