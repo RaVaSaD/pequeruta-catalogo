@@ -4,6 +4,7 @@ on:
   schedule:
     # Ventana de prueba del 4 de diciembre, en UTC.
     - cron: '7,17,27,37,47,57 11-13 4 12 *'
+    - cron: '17,47 14-16 4 12 *'
 
 permissions: {}
 
