@@ -2,9 +2,8 @@ name: Publicar catálogo de PequeRuta
 
 on:
   schedule:
-    - cron: '17 6 * * *'
+    - cron: '0 12 * * *'
       timezone: Europe/Madrid
-    - cron: '23 10 * * *'
   workflow_dispatch:
 
 permissions: {}
