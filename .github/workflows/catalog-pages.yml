@@ -36,7 +36,7 @@ jobs:
             mkdir -p "$source_root"
             python3 -m zipfile -e "$GITHUB_WORKSPACE/PequeRuta-Catalogo-GitHub.zip" "$source_root"
             patch="$GITHUB_WORKSPACE/.github/catalog-patches/sierra-norte.patch"
-            if [ -f "$patch" ]; then
+            if [ -f "$patch" ] && [ ! -f "$source_root/scripts/sources/madrid_sierra_recintos.py" ]; then
               git -C "$source_root" apply "$patch"
             fi
           fi
