@@ -35,6 +35,10 @@ jobs:
             source_root="$RUNNER_TEMP/pequeruta-source"
             mkdir -p "$source_root"
             python3 -m zipfile -e "$GITHUB_WORKSPACE/PequeRuta-Catalogo-GitHub.zip" "$source_root"
+            patch="$GITHUB_WORKSPACE/.github/catalog-patches/sierra-norte.patch"
+            if [ -f "$patch" ]; then
+              git -C "$source_root" apply "$patch"
+            fi
           fi
           test -f "$source_root/scripts/publish_catalog.py"
           printf 'root=%s\n' "$source_root" >> "$GITHUB_OUTPUT"
