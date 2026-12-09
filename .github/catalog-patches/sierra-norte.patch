@@ -1,6 +1,6 @@
 diff --git a/docs/cobertura-sierra-norte.md b/docs/cobertura-sierra-norte.md
 new file mode 100644
-index 0000000..bf5a4b4
+index 0000000..a9cc439
 --- /dev/null
 +++ b/docs/cobertura-sierra-norte.md
 @@ -0,0 +1,24 @@
@@ -25,7 +25,7 @@ index 0000000..bf5a4b4
 +
 +El registro del actualizador contiene 45 fuentes nuevas, incluidas las agendas de la comarca, Buitrago, Cabanillas y Villavieja, y las fichas de recintos y rutas. Se amplió también la extracción de la programación de La Cabrera. Las 45 fuentes nuevas devolvieron datos en la validación. [Registro del actualizador](../scripts/update_agendas.py)
 +
-+La revisión de carteles, tablones, bibliotecas y programas municipales incorporó 79 fichas al archivo común de programas. Cada una conserva fuente y fecha de revisión. GitHub Actions las incluye mientras estén vigentes. Los carteles y PDF nuevos se revisan antes de añadir sus sesiones. [Programas municipales revisados](../scripts/sources/madrid_programas_revisados.json)
++La revisión de carteles, tablones, bibliotecas y programas municipales incorporó 79 fichas al archivo común de programas. Cada una conserva fuente y fecha de revisión. Se respaldaron también sesiones ya contrastadas de La Cabrera y Villavieja para conservarlas si falla la lectura diaria. Las coincidencias se muestran una vez. Los carteles y PDF nuevos se revisan antes de añadir sus sesiones. [Programas municipales revisados](../scripts/sources/madrid_programas_revisados.json)
 +
 +Se omitieron los pases del Belén Viviente de Buitrago que el organizador marcaba como agotados y las visitas al Valle de los Neandertales, cerrado hasta la primavera de 2027. La disponibilidad del resto de entradas e inscripciones se consulta en la ficha de cada organizador. [Belén Viviente](https://belenvivientebuitrago.es/) · [Reservas del Valle de los Neandertales](https://reservas.elvalledelosneandertales.com/)
 diff --git a/scripts/sources/madrid_cabrera.py b/scripts/sources/madrid_cabrera.py
@@ -110,10 +110,10 @@ index a2abeaa..7092a11 100644
          plans = [future.result() for future in futures]
      return [plan for plan in plans if plan is not None]
 diff --git a/scripts/sources/madrid_programas_revisados.json b/scripts/sources/madrid_programas_revisados.json
-index e7d9f20..c1722fa 100644
+index e7d9f20..0c83fab 100644
 --- a/scripts/sources/madrid_programas_revisados.json
 +++ b/scripts/sources/madrid_programas_revisados.json
-@@ -4088,5 +4088,925 @@
+@@ -4088,5 +4088,1112 @@
      "price": 5,
      "description": "Carrera júnior de 500 m. Dorsales desde las 9 h. Inscripción hasta el 16 de diciembre.",
      "verifiedOn": "2026-12-03"
@@ -1037,6 +1037,193 @@ index e7d9f20..c1722fa 100644
 +    "price": 8,
 +    "description": "Jornadas el 23, 28, 29 y 30 de diciembre y el 4, 5, 7 y 8 de enero. Inscripción hasta el 14 de diciembre. El horario madrugador es opcional, por 2 € más al día.",
 +    "priceNote": "8 € por jornada"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/biblioteca-adviento-biblioteca",
++    "title": "Biblioteca: ADVIENTO EN LA BIBLIOTECA",
++    "date": "2026-12-01",
++    "dateEnd": "2026-12-23",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "09:00",
++    "price": 0,
++    "priceNote": "Gratuito",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09",
++    "description": "Lecturas y sorpresas del calendario de Adviento de la biblioteca. Consulta el horario de apertura y los días de actividad."
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/circo-madpac-gala-circo-x-aniversario-madpac",
++    "title": "Circo: MADPAC Gala de Circo – X Aniversario de MADPAC",
++    "date": "2026-12-10",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "19:00",
++    "price": 6.0,
++    "priceNote": "Entrada: 6 euros (Reducida 4 euros) disponible en taquilla y canal de venta",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/biblioteca-cuenta-europa",
++    "title": "Biblioteca: CUENTA EUROPA",
++    "date": "2026-12-10",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "17:30",
++    "price": 0,
++    "priceNote": "Gratuito",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09",
++    "description": "Sesión de cuentos para descubrir países europeos. La biblioteca publica las condiciones de inscripción."
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/biblioteca-dados-letras",
++    "title": "Biblioteca: DADOS Y LETRAS",
++    "date": "2026-12-12",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "18:00",
++    "price": 0,
++    "priceNote": "Gratuito",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09",
++    "description": "Tarde de juegos de mesa y partidas de rol para distintas edades. Consulta inscripción en la biblioteca."
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/musica-familiar-factoria-escena-norte-asociacion-musical-cuentachelos-recital-navideno",
++    "title": "Música familiar: Factoría Escena Norte ASOCIACIÓN MUSICAL CUENTACHELOS Recital navideño",
++    "date": "2026-12-17",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "18:30",
++    "price": 0,
++    "priceNote": "Entrada gratuita hasta completar aforo",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/circo-factoria-escena-norte-ongd-mil-colinas-gala-circo-puntadas-vuelo-tejiendo-derechos",
++    "title": "Circo: Factoría Escena Norte O.N.G.D. MIL COLINAS Gala de circo “Puntadas al Vuelo. Tejiendo derechos”",
++    "date": "2026-12-18",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "19:00",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/biblioteca-viernes-cuento-0",
++    "title": "Biblioteca: VIERNES DE CUENTO",
++    "date": "2026-12-18",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "18:00",
++    "price": 0,
++    "priceNote": "Gratuito",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/musica-factoria-escena-norte-aula-carpetana-villancicos-serranos",
++    "title": "Música: Factoría Escena Norte AULA CARPETANA Villancicos serranos",
++    "date": "2026-12-20",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "13:00",
++    "price": 0,
++    "priceNote": "Entrada gratuita hasta completar aforo",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/musica-familiar-factoria-escena-norte-escuela-municipal-musica-danza-cabrera-asociacion-sociocultural-lenera-recital-navideno",
++    "title": "Música familiar: Factoría Escena Norte ESCUELA MUNICIPAL DE MÚSICA Y DANZA DE LA CABRERA / ASOCIACIÓN SOCIOCULTURAL LA LEÑERA Recital navideño de alumnado",
++    "date": "2026-12-22",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "17:30",
++    "price": 0,
++    "priceNote": "Entrada libre hasta completar aforo",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/circo-factoria-escena-norte-indeleble-comunidad-artistica-gran-gala-circo-navidad-2026",
++    "title": "Circo: Factoría Escena Norte INDELEBLE COMUNIDAD ARTÍSTICA Gran Gala de Circo, Navidad 2026",
++    "date": "2026-12-28",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "19:00",
++    "ageMin": 5,
++    "price": 6.0,
++    "priceNote": "Entrada: 6 euros (Reducida 4 euros) disponible en taquilla y canal de venta",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/circo-factoria-escena-norte-indeleble-comunidad-artistica-gran-gala-circo-navidad-2026-1",
++    "title": "Circo: Factoría Escena Norte INDELEBLE COMUNIDAD ARTÍSTICA Gran Gala de Circo, Navidad 2026",
++    "date": "2026-12-29",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "19:00",
++    "ageMin": 5,
++    "price": 6.0,
++    "priceNote": "Entrada: 6 euros (Reducida 4 euros) disponible en taquilla y canal de venta",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/circo-factoria-escena-norte-indeleble-comunidad-artistica-gran-gala-circo-navidad-2026-0",
++    "title": "Circo: Factoría Escena Norte INDELEBLE COMUNIDAD ARTÍSTICA Gran Gala de Circo, Navidad 2026",
++    "date": "2026-12-29",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "17:00",
++    "ageMin": 5,
++    "price": 6.0,
++    "priceNote": "Entrada: 6 euros (Reducida 4 euros) disponible en taquilla y canal de venta",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.comunidad.madrid/actividades/2026/cine-oveja-shaun-mision-calabaza",
++    "title": "Cine: LA OVEJA SHAUN: MISIÓN CALABAZA",
++    "date": "2027-01-08",
++    "venue": "Centro Comarcal de Humanidades Sierra Norte",
++    "category": "cultura",
++    "time": "17:00",
++    "ageMin": 6,
++    "price": 2.0,
++    "priceNote": "Entrada: 2 euros disponible en taquilla y canal de venta.",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09",
++    "description": "Proyección infantil de la serie La oveja Shaun. Sesión recomendada a partir de 6 años."
++  },
++  {
++    "municipality": "Villavieja del Lozoya",
++    "source": "https://villaviejadellozoya.es/eventos/el-paje-real-llega-a-villavieja/?occurrence=2026-12-19",
++    "title": "El paje real llega a Villavieja",
++    "date": "2026-12-19",
++    "venue": "Plaza Mayor",
++    "category": "cultura",
++    "time": "18:30",
++    "verifiedOn": "2026-12-09",
++    "description": "Visita del Paje Real en la Plaza Mayor. Consulta la agenda del Ayuntamiento si cambia la programación."
    }
  ]
 diff --git a/scripts/sources/madrid_sierra_cabanillas.py b/scripts/sources/madrid_sierra_cabanillas.py
@@ -1385,7 +1572,7 @@ index 0000000..601ce73
 +    return collectors[key](fetch, today)
 diff --git a/scripts/sources/madrid_sierra_recintos.json b/scripts/sources/madrid_sierra_recintos.json
 new file mode 100644
-index 0000000..e49ef09
+index 0000000..feedd9b
 --- /dev/null
 +++ b/scripts/sources/madrid_sierra_recintos.json
 @@ -0,0 +1,320 @@
@@ -1409,9 +1596,9 @@ index 0000000..e49ef09
 +    "hayedo-montejo": {
 +      "title": "Visitas guiadas del Hayedo de Montejo",
 +      "municipality": "Montejo de la Sierra",
-+      "source": "https://www.comunidad.madrid/centros/centro-educacion-ambiental-hayedo-montejo",
++      "source": "https://www.sierranortemadrid.org/entradas-hayedo/",
 +      "booking": "https://www.sierradelrincon.org/",
-+      "evidence": "sendas guiadas gratuitas",
++      "evidence": "Centro de Información de la Reserva de la Biosfera de la Sierra del Rincón.{0,150}calle Real, 64",
 +      "category": "naturaleza",
 +      "image": "forest",
 +      "setting": "exterior",
@@ -1422,24 +1609,24 @@ index 0000000..e49ef09
 +    "el-cuadron": {
 +      "title": "Centro de Educación Ambiental Valle del Lozoya",
 +      "municipality": "Garganta de los Montes",
-+      "source": "https://www.comunidad.madrid/centros/centro-educacion-ambiental-valle-lozoya",
-+      "evidence": "talleres, cursos, charlas y exposiciones",
++      "source": "https://www.sierranortemadrid.org/espacio-cultural/centro-de-educacion-ambiental-de-el-cuadron/",
++      "evidence": "Sala de oficios tradicionales y exposiciones temporales",
 +      "category": "naturaleza",
 +      "image": "forest",
 +      "venue": "Centro de Educación Ambiental Valle del Lozoya · Carretera M-604, km 3,3",
-+      "description": "En El Cuadrón puedes conocer el valle a través de exposiciones y rutas de ecoturismo. Consulta la agenda y reserva los talleres o las visitas guiadas que lo requieran. El centro publica horarios y cierres."
++      "description": "La sala de oficios tradicionales reúne aperos y paneles sobre la vida serrana. El centro también programa exposiciones ambientales y de artistas de la zona. Consulta horario y cierres antes de ir."
 +    },
 +    "picasso-buitrago": {
 +      "title": "Museo Picasso · Colección Eugenio Arias",
 +      "municipality": "Buitrago del Lozoya",
-+      "source": "https://www.comunidad.madrid/centros/museo-picasso-coleccion-eugenio-arias",
-+      "evidence": "la entrada al museo picasso de buitrago del lozoya\u00a0? es gratuita|visitas gratuitas",
++      "source": "https://www.sierranortemadrid.org/espacio-cultural/museo-picasso/",
++      "evidence": "Museo Picasso.{0,500}Eugenio Arias",
 +      "category": "cultura",
 +      "image": "museum",
 +      "setting": "interior",
 +      "price": 0,
 +      "venue": "Plaza de Picasso, 1",
-+      "description": "Dibujos, fotografías, cerámicas y otros regalos de Picasso a su amigo y barbero Eugenio Arias. El museo ofrece visitas guiadas gratuitas los domingos, salvo en agosto. Consulta los festivos y horarios."
++      "description": "Dibujos, fotografías, cerámicas y otros regalos de Picasso a su amigo y barbero Eugenio Arias. La agenda turística anuncia talleres y visitas dinamizadas. Consulta las fechas en el museo."
 +    },
 +    "hiruela-museo-molino": {
 +      "title": "Museo Etnográfico y Molino Harinero",
