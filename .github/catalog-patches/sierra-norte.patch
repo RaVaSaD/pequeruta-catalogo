@@ -1,0 +1,1862 @@
+diff --git a/docs/cobertura-sierra-norte.md b/docs/cobertura-sierra-norte.md
+new file mode 100644
+index 0000000..bf5a4b4
+--- /dev/null
++++ b/docs/cobertura-sierra-norte.md
+@@ -0,0 +1,24 @@
++# Planes familiares en la Sierra Norte de Madrid
++
++En la comprobación del 9 de diciembre de 2026, la Sierra Norte pasó de 63 a **221 planes**, repartidos por sus **42 municipios**. Ese día había actividades con fecha en 29 municipios. Se añadieron 104 actividades o sesiones con fecha y 54 propuestas sin fecha fija. El ámbito corresponde a la división turística comarcal. [Plan Estratégico de Turismo Sostenible](https://www.sierranortemadrid.org/wp-content/uploads/2025/03/PLAN-ESTRATEGICO-SIERRA-NORTE-DE-MADRID-1.pdf#page=24)
++
++## Qué se incorporó
++
++| Zona y ejemplo | Oferta comprobada | Fuente |
++|---|---|---|
++| Valle Alto del Lozoya · Rascafría y Lozoya | Visita guiada a El Paular con reserva y ludoteca municipal de Lozoya. | [Monasterio de El Paular](https://www.monasteriodeelpaular.com/reservarvisita) · [Ayuntamiento de Lozoya](https://www.lozoya.es/inauguracion-de-la-ludoteca-de-lozoya/) |
++| Valle Medio del Lozoya · Buitrago y Villavieja | Sesiones de cine y visitas teatralizadas, Museo Picasso y visita del Paje Real. | [Agenda de Buitrago](https://www.buitrago.org/inicio/agenda) · [Museo Picasso](https://www.comunidad.madrid/centros/museo-picasso-coleccion-eugenio-arias) · [Agenda de Villavieja](https://villaviejadellozoya.es/agenda/) |
++| Valle Bajo del Lozoya · Cervera y Puentes Viejas | Museo de los Sentidos y parque y museo de juegos tradicionales en Serrada de la Fuente. | [Mancomunidad Embalse del Atazar](https://embalsedelatazar.es/cervera-de-buitrago/) · [Turismo de Puentes Viejas](https://turismo.puentesviejas.org/museo-de-juegos-tradicionales-serrada) |
++| Sierra del Rincón · Montejo, La Hiruela y Puebla | Hayedo con pase, molino y museo etnográfico y paseo entre esculturas del Valle de los Sueños. | [Hayedo de Montejo](https://www.comunidad.madrid/centros/centro-educacion-ambiental-hayedo-montejo) · [Turismo Sierra Norte](https://www.sierranortemadrid.org/espacio-cultural/museo-etnografico-molino-harinero/) · [Ayuntamiento de Puebla](https://puebladelasierra.es/turismo/que-hacer-y-visitar/) |
++| Sierra de la Cabrera · La Cabrera, Cabanillas y Valdemanco | Cuentos, juegos de mesa y cine en el centro comarcal. Talleres infantiles, teatro y actividades navideñas municipales. | [Centro Comarcal](https://www.comunidad.madrid/centros/centro-comarcal-humanidades-sierra-norte) · [Ayuntamiento de Cabanillas](https://cabanillasdelasierra.es/agenda) · [Ayuntamiento de Valdemanco](https://www.valdemanco.org/category/c34-elpueblo/) |
++| Valle del Jarama · Torrelaguna, Torremocha y Redueña | Paseo en poni con reserva, Museo Regional de Agricultura y senda de baja dificultad. | [Paseo en poni](https://www.sierranortemadrid.org/plan/paseo-en-pony/) · [Museo de Agricultura](https://www.sierranortemadrid.org/espacio-cultural/museo-regional-de-agricultura/) · [Senda para todos](https://www.sierranortemadrid.org/ruta/senda-para-todos-reduena/) |
++
++Las propuestas de visita incluyen 17 rutas de dificultad 1 o 2 sobre 5 y 14 murales en pueblos pequeños. Las fichas indican el punto de salida, la reserva y las condiciones de apertura cuando el organizador las publica. [Rutas en familia](https://www.sierranortemadrid.org/viaja-en-familia/rutas-en-familia/) · [Paredes que Hablan](https://www.sierranortemadrid.org/espacio-cultural/paredes-que-hablan/)
++
++## Actualización del catálogo
++
++El registro del actualizador contiene 45 fuentes nuevas, incluidas las agendas de la comarca, Buitrago, Cabanillas y Villavieja, y las fichas de recintos y rutas. Se amplió también la extracción de la programación de La Cabrera. Las 45 fuentes nuevas devolvieron datos en la validación. [Registro del actualizador](../scripts/update_agendas.py)
++
++La revisión de carteles, tablones, bibliotecas y programas municipales incorporó 79 fichas al archivo común de programas. Cada una conserva fuente y fecha de revisión. GitHub Actions las incluye mientras estén vigentes. Los carteles y PDF nuevos se revisan antes de añadir sus sesiones. [Programas municipales revisados](../scripts/sources/madrid_programas_revisados.json)
++
++Se omitieron los pases del Belén Viviente de Buitrago que el organizador marcaba como agotados y las visitas al Valle de los Neandertales, cerrado hasta la primavera de 2027. La disponibilidad del resto de entradas e inscripciones se consulta en la ficha de cada organizador. [Belén Viviente](https://belenvivientebuitrago.es/) · [Reservas del Valle de los Neandertales](https://reservas.elvalledelosneandertales.com/)
+diff --git a/scripts/sources/madrid_cabrera.py b/scripts/sources/madrid_cabrera.py
+index a2abeaa..7092a11 100644
+--- a/scripts/sources/madrid_cabrera.py
++++ b/scripts/sources/madrid_cabrera.py
+@@ -14,6 +14,7 @@ URL = 'https://www.comunidad.madrid/centros/centro-comarcal-humanidades-sierra-n
+ CARD = re.compile(r'<article\b[^>]*\bnode--type-events\b[^>]*>(.*?)</article>', re.S)
+ SCHEDULE = re.compile(r'programming-information--date".*?<div class="field--content">(.*?)</div>', re.S)
+ SINGLE_DAY = re.compile(r'^(?:[^,]+,\s+)?(\d{1,2}) ([a-z]{3}) (20\d{2})\s*\|\s*([0-2]\d:[0-5]\d)')
++MONTH_RANGE = re.compile(r'^(\d{1,2})[-–](\d{1,2}) ([a-z]{3}) (20\d{2})\s*\|\s*([0-2]\d:[0-5]\d)')
+ AUDIENCE = re.compile(r'<div class="content-details--addresed">(.*?)</div>', re.S)
+ BODY = re.compile(r'<div class="content-body [^"]*">.*?field--name-body[^>]*>(.*?)</div>', re.S)
+ TICKET = re.compile(r'field--name-sell-ticket-price[^>]*>(.*?)</div>', re.S)
+@@ -21,9 +22,10 @@ GENERAL_PRICE = re.compile(r'\bEntrada\s*:\s*(\d+(?:[.,]\d+)?)\s*(?:euros?\b|€
+ FAMILIES = re.compile(r'\b(?:para (?:familias|toda la familia|niñ[oa]s)|viernes de cuento|m[uú]sica familiar)\b', re.I)
+ ALL_AGES = re.compile(r'\btodos los p[uú]blicos\b', re.I)
+ AGE_WARNING = re.compile(r'\bno recomendad[oa] para menores de\b', re.I)
++LIBRARY_FAMILY = re.compile(r'\b(?:cuentos|adviento|todas las edades)\b', re.I)
+ 
+ 
+-def _read_detail(fetch, path, title, start, hour):
++def _read_detail(fetch, path, title, start, end, hour):
+     source = urljoin(URL, path)
+     markup = fetch(source)
+     audience_section = AUDIENCE.search(markup)
+@@ -31,9 +33,10 @@ def _read_detail(fetch, path, title, start, hour):
+     body = BODY.search(markup)
+     description = text(body[1]) if body else ''
+     context = ' '.join((title, audience, description))
+-    family = FAMILY.search(context) or FAMILIES.search(context) or (
+-        title.casefold().startswith('circo:') and ALL_AGES.search(audience)
+-    )
++    title_key = title.casefold()
++    family = (FAMILY.search(context) or FAMILIES.search(context)
++              or (title_key.startswith(('circo:', 'música:')) and ALL_AGES.search(audience))
++              or (title_key.startswith('biblioteca:') and LIBRARY_FAMILY.search(context)))
+     if not family or EXCLUDED.search(context) or AGE_WARNING.search(audience):
+         return None
+     age_range = AGE_RANGE.search(audience)
+@@ -48,12 +51,12 @@ def _read_detail(fetch, path, title, start, hour):
+     plan_key = '|'.join((path, start.isoformat(), hour))
+     return {
+         'id': 'agenda-madrid-lacabrera-' + sha256(plan_key.encode()).hexdigest()[:20],
+-        'title': title, 'date': start.isoformat(), 'time': hour, 'municipality': 'La Cabrera',
++        'title': title, 'date': start.isoformat(), 'dateEnd': end.isoformat(), 'time': hour, 'municipality': 'La Cabrera',
+         'province': 'Madrid', 'venue': 'Centro Comarcal de Humanidades Sierra Norte',
+         'source': source, 'category': category, 'image': image, 'setting': 'interior',
+         'ageMin': age_min, 'ageMax': int(age_range[2]) if age_range else None,
+         'price': float(price[1].replace(',', '.')) if price else (
+-            0 if re.search(r'\bgratuit[oa]\b', price_note, re.I) else None
++            0 if re.search(r'\b(?:gratuit[oa]|entrada libre)\b', price_note, re.I) else None
+         ),
+         'priceNote': price_note,
+     }
+@@ -68,14 +71,20 @@ def collect(fetch, today):
+         link, schedule = EVENT.search(card), SCHEDULE.search(card)
+         if not (link and schedule):
+             continue
+-        session = SINGLE_DAY.match(text(schedule[1]))
+-        if not session:
++        schedule_text = text(schedule[1])
++        if session := SINGLE_DAY.match(schedule_text):
++            start = end = dated(session[1], session[2], session[3])
++            hour = session[4]
++        elif session := MONTH_RANGE.match(schedule_text):
++            start = dated(session[1], session[3], session[4])
++            end = dated(session[2], session[3], session[4])
++            hour = session[5]
++        else:
+             continue
+-        start = dated(session[1], session[2], session[3])
+-        if start and today <= start <= today + timedelta(days=120):
+-            candidates[(link[1], start, session[4])] = text(link[2])
++        if start and end and start <= end and today <= end and start <= today + timedelta(days=120):
++            candidates[(link[1], start, end, hour)] = text(link[2])
+     with ThreadPoolExecutor(max_workers=4) as executor:
+-        futures = [executor.submit(_read_detail, fetch, path, title, start, hour)
+-                   for (path, start, hour), title in candidates.items()]
++        futures = [executor.submit(_read_detail, fetch, path, title, start, end, hour)
++                   for (path, start, end, hour), title in candidates.items()]
+         plans = [future.result() for future in futures]
+     return [plan for plan in plans if plan is not None]
+diff --git a/scripts/sources/madrid_programas_revisados.json b/scripts/sources/madrid_programas_revisados.json
+index e7d9f20..c1722fa 100644
+--- a/scripts/sources/madrid_programas_revisados.json
++++ b/scripts/sources/madrid_programas_revisados.json
+@@ -4088,5 +4088,925 @@
+     "price": 5,
+     "description": "Carrera júnior de 500 m. Dorsales desde las 9 h. Inscripción hasta el 16 de diciembre.",
+     "verifiedOn": "2026-12-03"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Talleres navideños",
++    "date": "2026-12-16",
++    "venue": "Sala de Exposiciones",
++    "category": "talleres",
++    "time": "17:00–19:00",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Pasacalles de villancicos",
++    "date": "2026-12-19",
++    "venue": "Plaza Picasso",
++    "category": "cultura",
++    "time": "16:30–18:00",
++    "setting": "exterior",
++    "description": "Recorrido musical de la asociación cultural Zambomba Los Segaores de Luque.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Cine infantil de Navidad",
++    "date": "2026-12-21",
++    "venue": "Casa de Cultura",
++    "category": "cultura",
++    "time": "18:00",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Árbol de los deseos",
++    "date": "2026-12-22",
++    "venue": "Plaza de las Religiones del Libro",
++    "category": "ocio",
++    "time": "17:00–18:00",
++    "setting": "exterior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Talleres navideños",
++    "date": "2026-12-23",
++    "venue": "Sala de Exposiciones",
++    "category": "talleres",
++    "time": "10:00–14:00",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Fantasía: pasacalles y talleres",
++    "date": "2026-12-26",
++    "venue": "Casco urbano de Buitrago",
++    "category": "ocio",
++    "time": "12:00–13:00 y 17:00–19:30",
++    "setting": "exterior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Magia familiar de Navidad",
++    "date": "2026-12-27",
++    "venue": "Casa de Cultura",
++    "category": "cultura",
++    "time": "18:00",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Gincana familiar de Navidad",
++    "date": "2026-12-28",
++    "venue": "Biblioteca Municipal",
++    "category": "ocio",
++    "setting": "interior",
++    "description": "Consulta el horario con la biblioteca.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Ludoteca navideña",
++    "date": "2026-12-29",
++    "venue": "Sala de Exposiciones",
++    "category": "ocio",
++    "time": "09:00–14:00",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Juegos gigantes de madera",
++    "date": "2027-01-02",
++    "venue": "Plaza Picasso o Sala de Exposiciones",
++    "category": "ocio",
++    "time": "11:30–14:30",
++    "description": "El programa indica dos posibles ubicaciones. Confirma el espacio antes de ir.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Pasacalles musical de Oros Travel",
++    "date": "2027-01-02",
++    "venue": "Plaza del Castillo",
++    "category": "cultura",
++    "setting": "exterior",
++    "description": "El pasacalles parte de la Plaza del Castillo. Consulta el horario municipal.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Juegos tradicionales en familia",
++    "date": "2027-01-04",
++    "venue": "Plaza Picasso",
++    "category": "ocio",
++    "time": "12:00–14:00",
++    "setting": "exterior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Recorrido navideño en tren",
++    "date": "2027-01-05",
++    "venue": "Buitrago del Lozoya",
++    "category": "ocio",
++    "time": "12:00–14:00",
++    "setting": "exterior",
++    "description": "Consulta el punto de salida en la fuente municipal.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Actividades antes de la cabalgata",
++    "date": "2027-01-05",
++    "venue": "Polideportivo Peñalta",
++    "category": "ocio",
++    "time": "16:00–18:00",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Buitrago del Lozoya",
++    "source": "https://www.buitrago.org/inicio/actualidad-de-buitrago/2437-programacion-de-navidad-2026-2027",
++    "title": "Cabalgata de Reyes",
++    "date": "2027-01-05",
++    "venue": "Polideportivo Peñalta",
++    "category": "ocio",
++    "time": "18:30–20:00",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoyuela-Navas-Sieteiglesias",
++    "source": "https://www.lozoyuela.com/2026/12/%F0%9F%8E%84%E2%9C%A8-la-navidad-llega-a-lozoyuela-%E2%9C%A8%F0%9F%8E%84/",
++    "title": "Mercado navideño de artesanía",
++    "date": "2026-12-19",
++    "venue": "Casa de Cultura de Lozoyuela",
++    "category": "ocio",
++    "time": "12:00",
++    "setting": "interior",
++    "description": "El programa continúa por la tarde con exposición de crochet, una chocolatada a las 18:30 y música swing a las 19:00.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoyuela-Navas-Sieteiglesias",
++    "source": "https://www.lozoyuela.com/2026/12/%F0%9F%8E%84%E2%9C%A8-la-navidad-llega-a-lozoyuela-%E2%9C%A8%F0%9F%8E%84/",
++    "title": "Títeres «Cuento de Navidad»",
++    "date": "2026-12-19",
++    "venue": "Casa de Cultura de Lozoyuela",
++    "category": "cultura",
++    "time": "13:00",
++    "setting": "interior",
++    "description": "Espectáculo de títeres de la compañía Los Gorriones.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoyuela-Navas-Sieteiglesias",
++    "source": "https://www.lozoyuela.com/2026/12/%F0%9F%8E%84%E2%9C%A8-la-navidad-llega-a-lozoyuela-%E2%9C%A8%F0%9F%8E%84/",
++    "title": "Entrega la carta a Papá Noel",
++    "date": "2026-12-19",
++    "venue": "Casa de Cultura de Lozoyuela",
++    "category": "ocio",
++    "time": "16:00–18:00",
++    "setting": "interior",
++    "description": "Papá Noel recoge las cartas durante el mercado de Navidad.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoyuela-Navas-Sieteiglesias",
++    "source": "https://www.lozoyuela.com/2026/12/%F0%9F%93%9A%E2%9D%84%EF%B8%8F-diciembre-llega-cargado-de-actividades-al-centro-de-lectura-de-lozoyuela-%F0%9F%8E%84%E2%9C%A8/",
++    "title": "Solsticio de invierno: cuento y manualidad",
++    "date": "2026-12-21",
++    "venue": "Centro de Lectura de Lozoyuela",
++    "category": "talleres",
++    "time": "17:30",
++    "setting": "interior",
++    "description": "Inscripción en el Centro de Lectura.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoyuela-Navas-Sieteiglesias",
++    "source": "https://www.lozoyuela.com/2026/12/%F0%9F%93%9A%E2%9D%84%EF%B8%8F-diciembre-llega-cargado-de-actividades-al-centro-de-lectura-de-lozoyuela-%F0%9F%8E%84%E2%9C%A8/",
++    "title": "Adopta un libro",
++    "date": "2026-12-15",
++    "venue": "Centro de Lectura de Lozoyuela",
++    "category": "cultura",
++    "setting": "interior",
++    "dateEnd": "2026-12-18",
++    "price": 0,
++    "description": "Escoge un libro de regalo durante el horario de apertura del Centro de Lectura.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoyuela-Navas-Sieteiglesias",
++    "source": "https://www.lozoyuela.com/2026/11/%F0%9F%8E%84%F0%9F%8E%85-nuevo-dia-de-campamento-de-navidad-%F0%9F%8E%81%E2%9C%A8/",
++    "title": "Campamento de un día: títeres y manualidades",
++    "date": "2026-12-19",
++    "venue": "C.R.A. de Lozoyuela",
++    "category": "talleres",
++    "time": "09:30–14:00",
++    "setting": "interior",
++    "ageMin": 3,
++    "ageMax": 12,
++    "price": 0,
++    "booking": "https://lozoyuela.sedelectronica.es/",
++    "description": "Inscripción gratuita hasta cubrir las 35 plazas.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Villavieja del Lozoya",
++    "source": "https://villaviejadellozoya.es/campamento-de-navidad/",
++    "title": "Campamento municipal de Navidad",
++    "date": "2026-12-23",
++    "venue": "Villavieja del Lozoya",
++    "category": "ocio",
++    "time": "10:00–14:00",
++    "ageMin": 3,
++    "ageMax": 12,
++    "description": "Inscripciones en Cultura y Turismo de Villavieja del Lozoya. Consulta el recinto y la disponibilidad en el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Villavieja del Lozoya",
++    "source": "https://villaviejadellozoya.es/campamento-de-navidad/",
++    "title": "Campamento municipal de Navidad",
++    "date": "2026-12-28",
++    "venue": "Villavieja del Lozoya",
++    "category": "ocio",
++    "time": "10:00–14:00",
++    "ageMin": 3,
++    "ageMax": 12,
++    "description": "Inscripciones en Cultura y Turismo de Villavieja del Lozoya. Consulta el recinto y la disponibilidad en el Ayuntamiento.",
++    "dateEnd": "2026-12-30",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Villavieja del Lozoya",
++    "source": "https://villaviejadellozoya.es/campamento-de-navidad/",
++    "title": "Campamento municipal de Navidad",
++    "date": "2027-01-04",
++    "venue": "Villavieja del Lozoya",
++    "category": "ocio",
++    "time": "10:00–14:00",
++    "ageMin": 3,
++    "ageMax": 12,
++    "description": "Inscripciones en Cultura y Turismo de Villavieja del Lozoya. Consulta el recinto y la disponibilidad en el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Villavieja del Lozoya",
++    "source": "https://villaviejadellozoya.es/campamento-de-navidad/",
++    "title": "Campamento municipal de Navidad",
++    "date": "2027-01-07",
++    "venue": "Villavieja del Lozoya",
++    "category": "ocio",
++    "time": "10:00–14:00",
++    "ageMin": 3,
++    "ageMax": 12,
++    "description": "Inscripciones en Cultura y Turismo de Villavieja del Lozoya. Consulta el recinto y la disponibilidad en el Ayuntamiento.",
++    "dateEnd": "2027-01-08",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Rascafría",
++    "source": "https://www.bandomovil.com/rascafria/1693382/0",
++    "title": "Certamen participativo de villancicos",
++    "date": "2026-12-19",
++    "venue": "Iglesia de San Andrés Apóstol · Plazoleta de la Iglesia, s/n",
++    "category": "cultura",
++    "time": "20:00",
++    "setting": "interior",
++    "description": "Las familias pueden inscribirse en la Biblioteca Municipal para cantar o acudir como público.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoya",
++    "source": "https://www.bandomovil.com/canencia/1690892/0",
++    "title": "Multiaventura de Navidad: tirolinas y puentes",
++    "date": "2026-12-23",
++    "venue": "Lozoya",
++    "category": "deporte",
++    "time": "Por la mañana",
++    "setting": "exterior",
++    "ageMin": 14,
++    "ageMax": 16,
++    "price": 10,
++    "description": "Inscripción en el Ayuntamiento de Canencia hasta el 15 de diciembre. Confirma el horario y el circuito con el organizador.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Serna del Monte",
++    "source": "https://www.bandomovil.com/lasernadelmonte/1692144/0",
++    "title": "Mercado navideño y concierto",
++    "date": "2026-12-12",
++    "venue": "La Serna del Monte",
++    "category": "ocio",
++    "description": "Consulta los horarios y puntos de encuentro en el programa municipal.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Serna del Monte",
++    "source": "https://www.bandomovil.com/lasernadelmonte/1692144/0",
++    "title": "Preuvas en La Serna del Monte",
++    "date": "2026-12-31",
++    "venue": "Plaza de la Iglesia",
++    "category": "ocio",
++    "time": "12:00",
++    "setting": "exterior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Cabrera",
++    "source": "https://www.lacabrera.es/portfolio-item/pueblos-con-vida-en-navidad/",
++    "title": "MerCabrera: mercado navideño",
++    "date": "2026-12-20",
++    "venue": "Aparcamiento de Fonsana",
++    "category": "ocio",
++    "time": "Desde las 10:00",
++    "setting": "exterior",
++    "description": "Puestos de artesanía y productos de la zona junto a la jornada deportiva La Cabrereña.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Cabanillas de la Sierra",
++    "source": "https://cabanillasdelasierra.es/tu-ayuntamiento/concejalias/festejos/2162-llega-la-navidad-a-cabanillas-de-la-sierra",
++    "title": "Visita de Papá Noel",
++    "date": "2026-12-18",
++    "venue": "Zona comercial · Calle Cerrillo, 51",
++    "category": "ocio",
++    "time": "18:00–20:00",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Cabanillas de la Sierra",
++    "source": "https://cabanillasdelasierra.es/tu-ayuntamiento/concejalias/festejos/2162-llega-la-navidad-a-cabanillas-de-la-sierra",
++    "title": "Rondalla navideña",
++    "date": "2026-12-22",
++    "venue": "Centro Cultural El Fito",
++    "category": "cultura",
++    "time": "19:00",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Cabanillas de la Sierra",
++    "source": "https://cabanillasdelasierra.es/tu-ayuntamiento/concejalias/festejos/2162-llega-la-navidad-a-cabanillas-de-la-sierra",
++    "title": "Sonidos de la Navidad",
++    "date": "2026-12-24",
++    "venue": "Plaza de la Fuente",
++    "category": "cultura",
++    "time": "12:00",
++    "setting": "exterior",
++    "description": "Lleva un instrumento para sumarte a la actividad.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Cabanillas de la Sierra",
++    "source": "https://cabanillasdelasierra.es/tu-ayuntamiento/concejalias/festejos/2162-llega-la-navidad-a-cabanillas-de-la-sierra",
++    "title": "Cuentacuentos navideño",
++    "date": "2026-12-28",
++    "venue": "Centro Cultural El Fito",
++    "category": "cultura",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Cabanillas de la Sierra",
++    "source": "https://cabanillasdelasierra.es/tu-ayuntamiento/concejalias/festejos/2162-llega-la-navidad-a-cabanillas-de-la-sierra",
++    "title": "Campanadas y preuvas",
++    "date": "2026-12-30",
++    "venue": "Plaza del Ayuntamiento",
++    "category": "ocio",
++    "setting": "exterior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Cabanillas de la Sierra",
++    "source": "https://cabanillasdelasierra.es/tu-ayuntamiento/concejalias/festejos/2162-llega-la-navidad-a-cabanillas-de-la-sierra",
++    "title": "Cartero Real",
++    "date": "2027-01-02",
++    "venue": "Ayuntamiento",
++    "category": "ocio",
++    "time": "18:30",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Cabanillas de la Sierra",
++    "source": "https://cabanillasdelasierra.es/tu-ayuntamiento/concejalias/festejos/2162-llega-la-navidad-a-cabanillas-de-la-sierra",
++    "title": "Teatro y roscón",
++    "date": "2027-01-03",
++    "venue": "Centro Cultural El Fito · Calle Iglesia, 21",
++    "category": "cultura",
++    "setting": "interior",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Cabanillas de la Sierra",
++    "source": "https://cabanillasdelasierra.es/tu-ayuntamiento/concejalias/festejos/2162-llega-la-navidad-a-cabanillas-de-la-sierra",
++    "title": "Cabalgata de Reyes",
++    "date": "2027-01-05",
++    "venue": "Calles del municipio y polideportivo",
++    "category": "ocio",
++    "setting": "exterior",
++    "description": "Tras la cabalgata habrá entrega en el polideportivo.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoya",
++    "source": "https://www.lozoya.es/programacion-de-navidad-2026/",
++    "title": "Taller navideño en la ludoteca",
++    "date": "2026-12-26",
++    "venue": "Ludoteca y biblioteca de Lozoya",
++    "category": "talleres",
++    "time": "12:00",
++    "setting": "interior",
++    "description": "Actividad para todas las edades. Inscripción previa en el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoya",
++    "source": "https://www.lozoya.es/programacion-de-navidad-2026/",
++    "title": "Concierto navideño de piano y violín",
++    "date": "2026-12-26",
++    "venue": "Iglesia del Salvador",
++    "category": "cultura",
++    "time": "19:30",
++    "setting": "interior",
++    "description": "Con S. Lazarev y A. Andreeva, dentro de la programación municipal de Navidad.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoya",
++    "source": "https://www.lozoya.es/programacion-de-navidad-2026/",
++    "title": "Concurso de belenes de Lozoya",
++    "date": "2026-12-27",
++    "venue": "Lozoya",
++    "category": "cultura",
++    "time": "18:00",
++    "description": "Consulta el punto de encuentro y cómo participar en el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Lozoya",
++    "source": "https://www.lozoya.es/programacion-de-navidad-2026/",
++    "title": "Concurso de villancicos de Lozoya",
++    "date": "2026-12-30",
++    "venue": "Lozoya",
++    "category": "cultura",
++    "time": "18:00",
++    "description": "Consulta el lugar y cómo participar en el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Serna del Monte",
++    "source": "https://www.bandomovil.com/lasernadelmonte/1692144/0",
++    "title": "Escribimos la carta a Papá Noel",
++    "date": "2026-12-14",
++    "venue": "La Serna del Monte",
++    "category": "talleres",
++    "time": "17:00",
++    "description": "Actividad infantil incluida en el cartel municipal. Consulta la sede exacta en el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Serna del Monte",
++    "source": "https://www.bandomovil.com/lasernadelmonte/1692144/0",
++    "title": "Visita del ayudante de Papá Noel",
++    "date": "2026-12-16",
++    "venue": "La Serna del Monte",
++    "category": "ocio",
++    "time": "18:00",
++    "description": "Consulta la sede exacta en el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Serna del Monte",
++    "source": "https://www.bandomovil.com/lasernadelmonte/1692144/0",
++    "title": "Taller sobre el invierno",
++    "date": "2026-12-21",
++    "venue": "La Serna del Monte",
++    "category": "talleres",
++    "time": "17:00",
++    "description": "Actividad del programa municipal. Consulta el lugar en el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "La Serna del Monte",
++    "source": "https://www.bandomovil.com/lasernadelmonte/1692144/0",
++    "title": "Primera jornada del campamento navideño",
++    "date": "2026-12-23",
++    "venue": "La Serna del Monte",
++    "category": "ocio",
++    "time": "08:30",
++    "description": "El cartel confirma el inicio del campamento. Consulta el resto de jornadas, edades, sede e inscripción con el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Canencia",
++    "source": "https://www.bandomovil.com/canencia/1692995/0",
++    "title": "Taller de DJ con DJ Yulian",
++    "date": "2026-12-28",
++    "venue": "Canencia",
++    "category": "talleres",
++    "time": "11:00–13:00",
++    "dateEnd": "2026-12-30",
++    "ageMin": 12,
++    "ageMax": 16,
++    "description": "Taller de tres jornadas para fomentar la participación en igualdad. Plazas limitadas e inscripción municipal hasta el 21 de diciembre.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Canencia",
++    "source": "https://www.bandomovil.com/canencia/1690897/0",
++    "title": "Excursión municipal al Circo del Agua",
++    "date": "2027-01-02",
++    "venue": "Salida en autobús desde Canencia",
++    "category": "cultura",
++    "time": "15:30",
++    "price": 12,
++    "description": "Salida a las 15:30 y función a las 17:00. Para todos los públicos, con prioridad para menores de 16 años empadronados. Inscripción en el Ayuntamiento hasta el 15 de diciembre.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Gargantilla del Lozoya y Pinilla de Buitrago",
++    "source": "https://gargantillaypinilla.madrid/%F0%9F%91%91%E2%9C%A8-llega-el-paje-real/",
++    "title": "El Paje Real: cartas, cuento y canciones",
++    "date": "2026-12-12",
++    "venue": "Edificio Polivalente de Gargantilla del Lozoya",
++    "category": "talleres",
++    "time": "11:00–12:30",
++    "setting": "interior",
++    "description": "Taller para escribir la carta a los Reyes Magos, cuento navideño, música infantil y entrega de cartas al Paje Real. Consulta la inscripción en el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Gargantilla del Lozoya y Pinilla de Buitrago",
++    "source": "https://gargantillaypinilla.madrid/%F0%9F%91%91%E2%9C%A8-llega-el-paje-real/",
++    "title": "El Paje Real: cartas, cuento y canciones",
++    "date": "2026-12-12",
++    "venue": "Antiguas Escuelas de Pinilla de Buitrago",
++    "category": "talleres",
++    "time": "12:30–14:00",
++    "setting": "interior",
++    "description": "Taller para escribir la carta a los Reyes Magos, cuento navideño, música infantil y entrega de cartas al Paje Real. Consulta la inscripción en el Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "El Vellón",
++    "source": "https://www.instagram.com/ayuntamientoelvellon/p/Dfj9PGOK87M/",
++    "title": "Feria navideña de artesanía",
++    "date": "2026-12-19",
++    "venue": "Casa de la Cultura",
++    "category": "ocio",
++    "time": "11:00–14:00 y 17:00–20:00",
++    "description": "Feria municipal de Navidad con productos y artesanía local. La reserva de puestos se realiza a través del Ayuntamiento.",
++    "verifiedOn": "2026-12-09"
++  },
++  {
++    "municipality": "Madarcos",
++    "source": "https://www.madarcos.madrid/tu-ayuntamiento/corporacion-municipal/170-noticias/913-actividades-madarcos-diciembre-2026",
++    "title": "Paseo por la ruta del Reloj de Vez",
++    "date": "2026-12-11",
++    "venue": "Ruta del Reloj de Vez",
++    "category": "naturaleza",
++    "verifiedOn": "2026-12-09",
++    "time": "12:00",
++    "setting": "exterior",
++    "description": "Paseo del Día de la Montaña. Consulta el punto de encuentro y la adecuación del recorrido para la edad de los niños."
++  },
++  {
++    "municipality": "Madarcos",
++    "source": "https://www.madarcos.madrid/tu-ayuntamiento/corporacion-municipal/170-noticias/913-actividades-madarcos-diciembre-2026",
++    "title": "Belén de Madarcos",
++    "date": "2026-12-15",
++    "venue": "Madarcos",
++    "category": "cultura",
++    "verifiedOn": "2026-12-09",
++    "dateEnd": "2027-01-15",
++    "description": "Inauguración el 15 de diciembre a las 13:00. El belén permanece hasta el 15 de enero según el cartel municipal. Consulta el lugar y el horario de visita."
++  },
++  {
++    "municipality": "Madarcos",
++    "source": "https://www.madarcos.madrid/tu-ayuntamiento/concejalias/88-cultura/915-campamento-de-navidad",
++    "title": "Campamento infantil de Navidad",
++    "date": "2026-12-23",
++    "venue": "Espacio Cuídame",
++    "category": "ocio",
++    "verifiedOn": "2026-12-09",
++    "dateEnd": "2027-01-08",
++    "time": "10:00–14:00",
++    "price": 6,
++    "description": "Juegos y talleres infantiles el 23, 28, 29 y 30 de diciembre y el 4, 5, 7 y 8 de enero. Inscripción hasta el 20 de diciembre.",
++    "priceNote": "6 € por jornada"
++  },
++  {
++    "municipality": "Madarcos",
++    "source": "https://www.madarcos.madrid/tu-ayuntamiento/corporacion-municipal/170-noticias/913-actividades-madarcos-diciembre-2026",
++    "title": "Taller navideño de adornos",
++    "date": "2026-12-24",
++    "venue": "Sala Polivalente",
++    "category": "talleres",
++    "verifiedOn": "2026-12-09",
++    "time": "12:00",
++    "setting": "interior"
++  },
++  {
++    "municipality": "Madarcos",
++    "source": "https://www.madarcos.madrid/tu-ayuntamiento/corporacion-municipal/170-noticias/913-actividades-madarcos-diciembre-2026",
++    "title": "Maratón de cine navideño",
++    "date": "2026-12-26",
++    "venue": "Sala Polivalente",
++    "category": "cultura",
++    "verifiedOn": "2026-12-09",
++    "time": "19:30",
++    "setting": "interior",
++    "description": "Consulta con el Ayuntamiento las películas y su clasificación por edades."
++  },
++  {
++    "municipality": "Madarcos",
++    "source": "https://www.madarcos.madrid/tu-ayuntamiento/corporacion-municipal/170-noticias/913-actividades-madarcos-diciembre-2026",
++    "title": "Caso Cero: cluedo por Madarcos",
++    "date": "2026-12-27",
++    "venue": "Plaza de Madarcos",
++    "category": "ocio",
++    "verifiedOn": "2026-12-09",
++    "time": "12:15",
++    "setting": "exterior",
++    "description": "Juego de misterio por el pueblo. Consulta con el Ayuntamiento las edades recomendadas."
++  },
++  {
++    "municipality": "Madarcos",
++    "source": "https://www.madarcos.madrid/tu-ayuntamiento/corporacion-municipal/170-noticias/913-actividades-madarcos-diciembre-2026",
++    "title": "Preuvas con cotillón",
++    "date": "2026-12-31",
++    "venue": "Plaza de Madarcos",
++    "category": "ocio",
++    "verifiedOn": "2026-12-09",
++    "time": "11:45",
++    "setting": "exterior"
++  },
++  {
++    "municipality": "Madarcos",
++    "source": "https://www.madarcos.madrid/tu-ayuntamiento/corporacion-municipal/170-noticias/913-actividades-madarcos-diciembre-2026",
++    "title": "Esto es magia",
++    "date": "2026-12-31",
++    "venue": "Sala Polivalente",
++    "category": "cultura",
++    "verifiedOn": "2026-12-09",
++    "time": "12:15",
++    "setting": "interior"
++  },
++  {
++    "municipality": "Puebla de la Sierra",
++    "source": "https://www.bandomovil.com/userFiles/f3/f3pXUCalendarioA4Diciembre.pdf#page=5",
++    "title": "Taller de centros de mesa navideños",
++    "date": "2026-12-12",
++    "venue": "Espacio de la Posada",
++    "category": "talleres",
++    "verifiedOn": "2026-12-09",
++    "time": "19:00",
++    "setting": "interior"
++  },
++  {
++    "municipality": "Puebla de la Sierra",
++    "source": "https://www.bandomovil.com/userFiles/f3/f3pXUCalendarioA4Diciembre.pdf#page=6",
++    "title": "Ronda de aguinaldos",
++    "date": "2026-12-26",
++    "venue": "Puebla de la Sierra",
++    "category": "cultura",
++    "verifiedOn": "2026-12-09",
++    "description": "Actuación de la Rondalla de Puebla y La Garrota. Consulta el horario y el punto de encuentro con el Ayuntamiento."
++  },
++  {
++    "municipality": "Puebla de la Sierra",
++    "source": "https://www.bandomovil.com/userFiles/f3/f3pXUCalendarioA4Diciembre.pdf#page=7",
++    "title": "Baile tradicional «Bailar el Niño»",
++    "date": "2026-12-27",
++    "venue": "Iglesia parroquial",
++    "category": "cultura",
++    "verifiedOn": "2026-12-09",
++    "time": "11:30",
++    "setting": "interior",
++    "description": "Tradición vecinal abierta a quien quiera participar, con música de la Rondalla de Puebla antes de la misa."
++  },
++  {
++    "municipality": "Puebla de la Sierra",
++    "source": "https://www.bandomovil.com/userFiles/f3/f3pXUCalendarioA4Diciembre.pdf#page=8",
++    "title": "Taller de casitas de jengibre",
++    "date": "2026-12-28",
++    "venue": "Espacio de la Posada",
++    "category": "talleres",
++    "verifiedOn": "2026-12-09",
++    "time": "12:00",
++    "setting": "interior"
++  },
++  {
++    "municipality": "Puentes Viejas",
++    "source": "https://www.puentesviejas.org/2026/12/04/campamento-urbano-de-navidad-en-mangiron/",
++    "title": "Campamento urbano de Navidad en Mangirón",
++    "date": "2026-12-23",
++    "venue": "Mangirón",
++    "category": "ocio",
++    "verifiedOn": "2026-12-09",
++    "dateEnd": "2027-01-08",
++    "time": "10:00–14:00",
++    "ageMin": 4,
++    "ageMax": 12,
++    "price": 0,
++    "priceNote": "Se solicita una fianza de 20 €.",
++    "description": "Gymkanas, experimentos, talleres y juegos para niños de 4 a 12 años. Se celebra de lunes a viernes salvo el 25 de diciembre y el 1 y 6 de enero. Plazas limitadas e inscripción municipal hasta el 20 de diciembre."
++  },
++  {
++    "municipality": "Redueña",
++    "source": "https://www.reduena.com/%F0%9F%8E%84%E2%9C%A8-el-elfo-magico-vuelve-a-reduena/",
++    "title": "El Elfo Mágico recoge las cartas de los Reyes",
++    "date": "2026-12-19",
++    "venue": "Lateral del Ayuntamiento",
++    "category": "ocio",
++    "verifiedOn": "2026-12-09",
++    "time": "12:00",
++    "setting": "exterior",
++    "description": "Entrega de cartas al Elfo Mágico. Quien quiera puede llevar juguetes en buen estado para la recogida solidaria."
++  },
++  {
++    "municipality": "Redueña",
++    "source": "https://www.reduena.com/ii-torneo-navideno-infantil-de-hockey-en-linea-en-reduena/",
++    "title": "Torneo navideño infantil de hockey en línea",
++    "date": "2026-12-26",
++    "venue": "Frontón de las instalaciones deportivas",
++    "category": "deporte",
++    "verifiedOn": "2026-12-09",
++    "time": "10:00–13:00",
++    "description": "La participación requiere inscripción antes del 10 de diciembre. Las familias pueden asistir a los partidos."
++  },
++  {
++    "municipality": "Valdemanco",
++    "source": "https://www.valdemanco.org/concurso-de-cuentos-navidad-2026-2027/",
++    "title": "Concurso de cuentos de Navidad",
++    "date": "2026-12-04",
++    "venue": "Biblioteca Municipal o farmacia de Valdemanco",
++    "category": "talleres",
++    "verifiedOn": "2026-12-09",
++    "dateEnd": "2026-12-22",
++    "setting": "interior",
++    "ageMin": 6,
++    "description": "Escribe un relato sobre el invierno, la Navidad o el entorno de Valdemanco. Hay categorías de 6 a 10 y de 11 a 15 años, además de la de mayores de 16. Entrega hasta el 22 de diciembre."
++  },
++  {
++    "municipality": "Valdemanco",
++    "source": "https://www.valdemanco.org/concurso-de-postales-de-navidad-2026-2027/",
++    "title": "Concurso infantil de postales de Navidad",
++    "date": "2026-12-04",
++    "venue": "Biblioteca Municipal o farmacia de Valdemanco",
++    "category": "talleres",
++    "verifiedOn": "2026-12-09",
++    "dateEnd": "2026-12-22",
++    "setting": "interior",
++    "ageMin": 3,
++    "ageMax": 5,
++    "description": "Prepara en casa un dibujo navideño en papel A5 y entrégalo en la biblioteca o en la farmacia hasta el 22 de diciembre."
++  },
++  {
++    "municipality": "Valdemanco",
++    "source": "https://www.valdemanco.org/programacion-navidad-2026-2027/",
++    "title": "Cuentacuentos de Navidad",
++    "date": "2026-12-15",
++    "venue": "Biblioteca Municipal",
++    "category": "cultura",
++    "verifiedOn": "2026-12-09",
++    "time": "17:00",
++    "setting": "interior"
++  },
++  {
++    "municipality": "Valdemanco",
++    "source": "https://www.valdemanco.org/programacion-navidad-2026-2027/",
++    "title": "Taller de cocina navideña infantil",
++    "date": "2026-12-17",
++    "venue": "Centro Mondalindo",
++    "category": "talleres",
++    "verifiedOn": "2026-12-09",
++    "time": "17:00",
++    "setting": "interior"
++  },
++  {
++    "municipality": "Valdemanco",
++    "source": "https://www.valdemanco.org/programacion-navidad-2026-2027/",
++    "title": "Torneo navideño de fútbol 7",
++    "date": "2026-12-18",
++    "venue": "Polideportivo Municipal",
++    "category": "deporte",
++    "verifiedOn": "2026-12-09",
++    "dateEnd": "2026-12-19",
++    "description": "Consulta los horarios con el polideportivo."
++  },
++  {
++    "municipality": "Valdemanco",
++    "source": "https://www.valdemanco.org/programacion-navidad-2026-2027/",
++    "title": "Cartas a Papá Noel y castañada",
++    "date": "2026-12-20",
++    "venue": "Plaza de Valdemanco",
++    "category": "ocio",
++    "verifiedOn": "2026-12-09",
++    "time": "17:30",
++    "setting": "exterior"
++  },
++  {
++    "municipality": "Valdemanco",
++    "source": "https://www.valdemanco.org/programacion-navidad-2026-2027/",
++    "title": "Partidos de fútbol prebenjamín y alevín",
++    "date": "2026-12-22",
++    "venue": "Polideportivo Municipal",
++    "category": "deporte",
++    "verifiedOn": "2026-12-09",
++    "description": "Partidos de categorías infantiles de la programación navideña. Consulta el horario con el polideportivo."
++  },
++  {
++    "municipality": "Valdemanco",
++    "source": "https://www.valdemanco.org/programacion-navidad-2026-2027/",
++    "title": "Torneo de pickleball y ping-pong",
++    "date": "2026-12-23",
++    "venue": "Polideportivo Municipal",
++    "category": "deporte",
++    "verifiedOn": "2026-12-09",
++    "description": "Consulta el horario y las condiciones de participación con el polideportivo."
++  },
++  {
++    "municipality": "Valdemanco",
++    "source": "https://www.valdemanco.org/programacion-navidad-2026-2027/",
++    "title": "Espectáculo familiar de La Maleta Mágica",
++    "date": "2026-12-29",
++    "venue": "Centro Cultural",
++    "category": "cultura",
++    "verifiedOn": "2026-12-09",
++    "time": "18:00",
++    "setting": "interior"
++  },
++  {
++    "municipality": "Valdemanco",
++    "source": "https://www.valdemanco.org/programacion-navidad-2026-2027/",
++    "title": "Cabalgata de los Reyes Magos",
++    "date": "2027-01-05",
++    "venue": "Salida desde la iglesia",
++    "category": "ocio",
++    "verifiedOn": "2026-12-09",
++    "time": "18:00",
++    "setting": "exterior",
++    "description": "Tras la cabalgata se entregan los premios del concurso de cuentos navideños en el polideportivo."
++  },
++  {
++    "municipality": "Venturada",
++    "source": "https://venturada.org/navidadconsaborapueblo/",
++    "title": "Navidad con sabor a pueblo",
++    "date": "2026-12-19",
++    "venue": "Cotos de Monterrey",
++    "category": "ocio",
++    "verifiedOn": "2026-12-09",
++    "description": "Jornada intergeneracional con tren, oficios tradicionales, canciones, chocolate y juegos. El mercado de artesanía de la plaza Cotos de Monterrey abre de 11:00 a 20:00."
++  },
++  {
++    "municipality": "Venturada",
++    "source": "https://venturada.org/una-navidad-con-huella/",
++    "title": "Taller infantil «Una Navidad con huella»",
++    "date": "2026-12-19",
++    "venue": "Coworking Puerta de la Sierra",
++    "category": "talleres",
++    "verifiedOn": "2026-12-09",
++    "time": "10:45–12:15",
++    "ageMin": 5,
++    "ageMax": 12,
++    "setting": "interior",
++    "description": "Cuentos y juegos con perros entrenados para aprender sobre el cuidado animal. Inscripción hasta el 11 de diciembre. Con 5 años pueden acudir con un adulto si lo necesitan."
++  },
++  {
++    "municipality": "Venturada",
++    "source": "https://venturada.org/campamento-de-navidad-2026-2027-en-venturada/",
++    "title": "Campamento infantil de Navidad",
++    "date": "2026-12-23",
++    "venue": "CEIPSO Puerta de la Sierra",
++    "category": "ocio",
++    "verifiedOn": "2026-12-09",
++    "dateEnd": "2027-01-08",
++    "time": "09:30–14:30",
++    "price": 8,
++    "description": "Jornadas el 23, 28, 29 y 30 de diciembre y el 4, 5, 7 y 8 de enero. Inscripción hasta el 14 de diciembre. El horario madrugador es opcional, por 2 € más al día.",
++    "priceNote": "8 € por jornada"
+   }
+ ]
+diff --git a/scripts/sources/madrid_sierra_cabanillas.py b/scripts/sources/madrid_sierra_cabanillas.py
+new file mode 100644
+index 0000000..f96c008
+--- /dev/null
++++ b/scripts/sources/madrid_sierra_cabanillas.py
+@@ -0,0 +1,69 @@
++"""Convocatorias infantiles en la agenda iCagenda de Cabanillas de la Sierra."""
++import re
++from datetime import date
++from urllib.parse import urljoin
++
++from .agenda_text import EXCLUDED, FAMILY, classify, text
++from .madrid_eventos_schema import AGE_RANGE, MIN_AGE
++from .ocio_eventos_fechas import upcoming
++
++
++URL = 'https://cabanillasdelasierra.es/agenda'
++TOWN = 'Cabanillas de la Sierra'
++LINK = re.compile(r'href="(/agenda/(\d+)-[^"/?]+/(20\d{2}-\d{2}-\d{2})-(\d{2})-(\d{2}))"')
++NEXT = re.compile(r'rel="next"\s+href="(/agenda\?page=\d+)"')
++TITLE = re.compile(r'<h1\b[^>]*>(.*?)</h1>', re.S)
++BODY = re.compile(r'<div class="ic-full-description">(.*?)</div>', re.S)
++VENUE = re.compile(r'\b(?:Lugar|Ubicaci[oó]n):\s*(.*?)\s*</(?:p|strong|li)>', re.I | re.S)
++CHILDREN = re.compile(r'\b(?:campamento de navidad|taller y concurso de tarjetas de navidad|'
++                      r'para niñ[oa]s|todas las edades|pap[áa] noel|cartero real)\b', re.I)
++FREE = re.compile(r'\b(?:entrada libre|gratuit[oa]|sin coste)\b', re.I)
++
++
++def _details(fetch, url):
++    markup = fetch(url)
++    heading, body = TITLE.search(markup), BODY.search(markup)
++    if not heading or 'class="ic-event-date"' not in markup:
++        raise ValueError('No se pudo leer una ficha municipal de Cabanillas')
++    content = body[1] if body else ''
++    title, description = text(heading[1]), text(content)
++    context = f'{title} {description}'
++    if EXCLUDED.search(title) or not (FAMILY.search(context) or CHILDREN.search(context)):
++        return None
++    age = AGE_RANGE.search(description)
++    minimum = MIN_AGE.search(description)
++    age_min = int(age[1] if age else minimum[1]) if age or minimum else None
++    if age_min is not None and age_min >= 18:
++        return None
++    place = VENUE.search(content)
++    category, image = classify(title)
++    if title.casefold().startswith('campamento'):
++        category, image = 'ocio', 'workshop'
++    return {'title': title, 'description': description, 'venue': text(place[1]).rstrip('.') if place else TOWN,
++            'category': category, 'image': image, 'ageMin': age_min, 'ageMax': int(age[2]) if age else None,
++            'price': 0 if FREE.search(description) else None}
++
++
++def collect(fetch, today):
++    page = URL
++    seen = set()
++    details = {}
++    plans = []
++    while page and page not in seen and len(seen) < 12:
++        seen.add(page)
++        markup = fetch(page)
++        if 'ic-list-events' not in markup and 'ic-content' not in markup:
++            raise ValueError('No se pudo leer la agenda municipal de Cabanillas')
++        for path, number, day, hour, minute in dict.fromkeys(LINK.findall(markup)):
++            if not upcoming(date.fromisoformat(day), today):
++                continue
++            url = urljoin(URL, path)
++            if number not in details:
++                details[number] = _details(fetch, url)
++            if details[number]:
++                plans.append({**details[number], 'id': f'agenda-madrid-cabanillas-{number}-{day}-{hour}{minute}',
++                              'source': url, 'date': day, 'time': f'{hour}:{minute}',
++                              'municipality': TOWN, 'province': 'Madrid'})
++        next_page = NEXT.search(markup)
++        page = urljoin(URL, next_page[1]) if next_page else ''
++    return plans
+diff --git a/scripts/sources/madrid_sierra_comarcal.py b/scripts/sources/madrid_sierra_comarcal.py
+new file mode 100644
+index 0000000..91c472c
+--- /dev/null
++++ b/scripts/sources/madrid_sierra_comarcal.py
+@@ -0,0 +1,95 @@
++"""Actividades familiares de la agenda turística pública de Sierra Norte."""
++import re
++from datetime import date
++from hashlib import sha256
++from urllib.parse import urlsplit
++
++from .agenda_text import EXCLUDED, FAMILY, classify, date_from, slug, text
++from .madrid_eventos_schema import AGE_RANGE, MIN_AGE, _read_events
++from .ocio_eventos_fechas import upcoming
++
++
++URL = 'https://www.sierranortemadrid.org/eventos/'
++HOST = urlsplit(URL).hostname
++CARD = re.compile(r'<article\b[^>]*mec-event-article[^>]*mec-toggle-(20\d{2})(\d{2})-\d+[^>]*>(.*?)</article>', re.S)
++LINK = re.compile(r'<h3\b[^>]*mec-event-title[^>]*>\s*<a\b[^>]*href="([^"]+)"', re.S)
++DAY = re.compile(r'mec-start-date-label">\s*(\d{1,2})\b')
++HOUR = re.compile(r'mec-start-time">\s*([0-2]\d:[0-5]\d)')
++BODY = re.compile(r'<div class="mec-single-event-description[^>]*>(.*?)</div>', re.S)
++PLACE = re.compile(r'\bLugar:\s*(.*?)\s*</(?:p|li)>', re.I | re.S)
++FAMILY_TAG = re.compile(r'href="https://www\.sierranortemadrid\.org/categoria/en-familia/"[^>]*rel="tag"')
++NATURE = re.compile(r'\b(?:senda|senderismo|ruta interpretativa|observaci[oó]n de aves)\b', re.I)
++FREE = re.compile(r'\b(?:entrada libre|(?:acceso|entrada|actividad|taller) gratuit[oa])\b', re.I)
++STOPPED = ('EventCancelled', 'EventPostponed', 'EventMovedOnline')
++
++
++def _details(fetch, url):
++    markup = fetch(url)
++    event = next(_read_events(markup), None)
++    if not event:
++        raise ValueError('La ficha de Sierra Norte no contiene datos de un evento')
++    title = text(event.get('name'))
++    description = text(event.get('description'))
++    audience = f'{title} {description}'
++    if (str(event.get('eventStatus', '')).endswith(STOPPED) or EXCLUDED.search(title)
++            or not (FAMILY_TAG.search(markup) or FAMILY.search(audience) or 'intergeneracional' in audience.casefold())):
++        return None
++    age = AGE_RANGE.search(audience)
++    minimum = MIN_AGE.search(audience)
++    age_min = int(age[1] if age else minimum[1]) if age or minimum else None
++    if age_min is not None and age_min >= 18:
++        return None
++    location = event.get('location') or {}
++    body = BODY.search(markup)
++    tagged_place = PLACE.search(body[1]) if body else None
++    town = text(tagged_place[1] if tagged_place else location.get('name'))
++    if not town or len(town) > 80:
++        return None
++    category, image = ('naturaleza', 'forest') if NATURE.search(title) else classify(title)
++    venue = town
++    setting = 'exterior' if category == 'naturaleza' else None
++    if town == 'La Cabrera' and 'centro comarcal de humanidades sierra norte' in title.casefold():
++        title = 'Taller de creación artística «Cápsula del tiempo»' if 'capsula-del-tiempo' in slug(title) else (
++            re.split(r'\s+-\s*CENTRO COMARCAL', title, maxsplit=1, flags=re.I)[0]
++        )
++        venue = 'Centro Comarcal de Humanidades Sierra Norte'
++        setting = 'interior'
++    if town == 'El Berrueco' and 'canal-del-villar' in slug(title):
++        # Match the title already used for this route in the reviewed regional programme.
++        title = 'Senda guiada por el canal del Villar'
++    return {'title': title, 'description': description, 'municipality': town, 'venue': venue,
++            'category': category, 'image': image, 'setting': setting,
++            'ageMin': age_min, 'ageMax': int(age[2]) if age else None, 'price': 0 if FREE.search(audience) else None}
++
++
++def collect(fetch, today):
++    markup = fetch(URL)
++    cards = CARD.findall(markup)
++    if not cards and 'mec-skin-list-events-container' not in markup:
++        raise ValueError('No se pudo leer la agenda turística de Sierra Norte')
++    events = {(text(event.get('url')), date_from(event.get('startDate'), '%Y-%m-%d')): event
++              for event in _read_events(markup)}
++    details = {}
++    records = {}
++    for year, month, card in cards:
++        link, day, hour = LINK.search(card), DAY.search(card), HOUR.search(card)
++        if not (link and day):
++            continue
++        start = date.fromisoformat(f'{year}-{month}-{int(day[1]):02}')
++        url = text(link[1])
++        event = events.get((url, start))
++        if not (event and upcoming(start, today)) or str(event.get('eventStatus', '')).endswith(STOPPED):
++            continue
++        path = urlsplit(url)
++        if path.scheme != 'https' or path.hostname != HOST or not path.path.startswith('/eventos/'):
++            continue
++        if url not in details:
++            details[url] = _details(fetch, url)
++        if not details[url]:
++            continue
++        time = hour[1] if hour else ''
++        key = sha256(f'{path.path}|{start}|{time}'.encode()).hexdigest()[:20]
++        end = date_from(event.get('endDate'), '%Y-%m-%d') or start
++        records[key] = {**details[url], 'id': f'agenda-madrid-sierra-{key}', 'source': url, 'province': 'Madrid',
++                        'date': start.isoformat(), 'dateEnd': end.isoformat(), 'time': time}
++    return list(records.values())
+diff --git a/scripts/sources/madrid_sierra_municipal.py b/scripts/sources/madrid_sierra_municipal.py
+new file mode 100644
+index 0000000..601ce73
+--- /dev/null
++++ b/scripts/sources/madrid_sierra_municipal.py
+@@ -0,0 +1,162 @@
++"""Agendas públicas de Buitrago y Villavieja del Lozoya."""
++
++import re
++from datetime import date, timedelta
++from hashlib import sha256
++from html import unescape
++from urllib.parse import parse_qs, urljoin, urlsplit
++
++from .agenda_text import EXCLUDED, FAMILY, classify, text
++from .madrid_eventos_schema import AGE_RANGE, MIN_AGE
++from .ocio_eventos_fechas import dated
++
++
++BUITRAGO = 'https://www.buitrago.org/inicio/agenda'
++VILLAVIEJA = 'https://villaviejadellozoya.es/agenda/'
++LOZOYA_LUDOTECA = 'https://www.lozoya.es/inauguracion-de-la-ludoteca-de-lozoya/'
++SOURCES = {
++    'madrid_sierra_buitrago': ('Agenda del Ayuntamiento de Buitrago del Lozoya', BUITRAGO),
++    'madrid_sierra_villavieja': ('Agenda del Ayuntamiento de Villavieja del Lozoya', VILLAVIEJA),
++    'madrid_sierra_lozoya': ('Ludoteca municipal de Lozoya', LOZOYA_LUDOTECA),
++}
++BUITRAGO_LINK = re.compile(
++    r'<h2>\s*<a\b[^>]*href="(/inicio/agenda/\d+-[^"/]+/(20\d{2}-\d{2}-\d{2})-'
++    r'([0-2]\d)-([0-5]\d))"[^>]*>(.*?)</a>', re.I | re.S,
++)
++BUITRAGO_DESCRIPTION = re.compile(r'<div class="ic-full-description">(.*?)</div>', re.S)
++BUITRAGO_VENUE = re.compile(r'aria[l]?-label="Lugar"></span>(.*?)</p>', re.S)
++BUITRAGO_DATES = re.compile(r'<span class="alldates">([^<]+)<span class="evttime">([0-2]\d:[0-5]\d)</span>', re.S)
++SPANISH_DAY = re.compile(r'(\d{1,2}) de ([a-z]+) de (20\d{2})', re.I)
++MEC_CARD = re.compile(r'<article\b[^>]+\bmec-event-article\b[^>]*>(.*?)</article>', re.S)
++MEC_TITLE = re.compile(r'<h3 class="mec-event-title">\s*<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', re.S)
++MEC_VENUE = re.compile(r'<span>([^<>]+)</span>\s*<address class="mec-event-address"><span>([^<>]+)</span>')
++MEC_TIME = re.compile(r'<span class="mec-start-time">([0-2]\d:[0-5]\d)</span>')
++MEC_END_DAY = re.compile(r'itemprop="startDate">\d{1,2}\s*[-–]\s*(\d{1,2})\s+[a-z]{3}<', re.I)
++MEC_DESCRIPTION = re.compile(r'<div class="mec-event-description">(.*?)</div>', re.S)
++PUBLIC_FAMILY = re.compile(
++    r'\b(?:cine juvenil|para niñ(?:as|os)|paje real|carter[oa] real|pap[aá] noel|ludoteca|bel[eé]n viviente)\b', re.I,
++)
++UNAVAILABLE = re.compile(r'\b(?:entradas agotadas|aforo completo|sin plazas)\b', re.I)
++
++
++def _event(municipality, title, source, start, end, hour, venue, description):
++    context = title + ' ' + description
++    ages = AGE_RANGE.search(context)
++    minimum = MIN_AGE.search(context)
++    age_min = int((ages or minimum)[1]) if ages or minimum else None
++    if EXCLUDED.search(context) or UNAVAILABLE.search(context) or (age_min is not None and age_min >= 18):
++        return None
++    category, image = classify(title)
++    url = urlsplit(source)
++    key = f'{url.hostname}|{url.path}|{start}|{hour}'
++    return {
++        'id': 'agenda-madrid-sierra-' + sha256(key.encode()).hexdigest()[:20],
++        'title': title, 'source': source, 'municipality': municipality, 'province': 'Madrid',
++        'date': start.isoformat(), 'dateEnd': end.isoformat(), 'time': hour, 'venue': venue,
++        'description': description, 'category': category, 'image': image, 'ageMin': age_min,
++        'ageMax': int(ages[2]) if ages else None,
++    }
++
++
++def _buitrago(fetch, today):
++    markup = fetch(BUITRAGO)
++    if 'icagenda' not in markup.casefold() or 'ic-list' not in markup:
++        raise ValueError('La agenda de Buitrago no contiene una lista de iCagenda')
++    results = []
++    candidates = {}
++    for path, day, hours, minutes, title in BUITRAGO_LINK.findall(markup):
++        title = text(title)
++        if UNAVAILABLE.search(title) or EXCLUDED.search(title):
++            continue
++        start = date.fromisoformat(day)
++        if today <= start <= today + timedelta(days=120):
++            candidates[path] = (title, start, f'{hours}:{minutes}')
++    for path, (title, start, hour) in candidates.items():
++        source = urljoin(BUITRAGO, path)
++        detail = fetch(source)
++        match = BUITRAGO_DESCRIPTION.search(detail)
++        if not match:
++            raise ValueError('No se pudo leer una ficha municipal de Buitrago')
++        description = text(match[1])
++        if not (FAMILY.search(title + ' ' + description) or PUBLIC_FAMILY.search(title)
++                or title.casefold().startswith('visita teatralizada')):
++            continue
++        venue = BUITRAGO_VENUE.search(detail)
++        sessions = {(start, hour)}
++        for day_label, start_hour in BUITRAGO_DATES.findall(detail):
++            day = SPANISH_DAY.search(text(day_label))
++            scheduled = dated(*day.groups()) if day else None
++            if scheduled and today <= scheduled <= today + timedelta(days=120):
++                sessions.add((scheduled, start_hour))
++        for day, session_hour in sorted(sessions):
++            dated_path = path.rsplit('/', 1)[0] + f'/{day}-{session_hour.replace(":", "-")}'
++            plan = _event('Buitrago del Lozoya', title, urljoin(BUITRAGO, dated_path), day, day,
++                          session_hour, text(venue[1]) if venue else '', description)
++            if plan:
++                results.append(plan)
++    return results
++
++
++def _villavieja(fetch, today):
++    markup = fetch(VILLAVIEJA)
++    if 'mec-calendar' not in markup and 'mec-event-article' not in markup:
++        raise ValueError('La agenda de Villavieja no contiene un calendario MEC')
++    town = 'Villavieja del Lozoya'
++    results = []
++    for card in MEC_CARD.findall(markup):
++        match = MEC_TITLE.search(card)
++        if not match:
++            continue
++        link = urlsplit(urljoin(VILLAVIEJA, unescape(match[1])))
++        title = text(match[2])
++        if link.scheme != 'https' or link.hostname != urlsplit(VILLAVIEJA).hostname or not link.path.startswith('/eventos/'):
++            continue
++        description = MEC_DESCRIPTION.search(card)
++        description = text(description[1]) if description else ''
++        if not (FAMILY.search(title + ' ' + description) or PUBLIC_FAMILY.search(title)):
++            continue
++        try:
++            start = date.fromisoformat(parse_qs(link.query).get('occurrence', [''])[0])
++            end_day = MEC_END_DAY.search(card)
++            end = start.replace(day=int(end_day[1])) if end_day else start
++        except ValueError:
++            continue
++        if not start <= end or end < today or start > today + timedelta(days=120):
++            continue
++        venue = MEC_VENUE.search(card)
++        if venue and text(venue[2]).casefold() != town.casefold():
++            continue
++        hour = MEC_TIME.search(card)
++        plan = _event(town, title, link.geturl(), start, end, hour[1] if hour else '', text(venue[1]) if venue else '',
++                      description)
++        if plan:
++            results.append(plan)
++    return results
++
++
++def source_entries():
++    return SOURCES
++
++
++def _lozoya_ludoteca(fetch, _today):
++    description = text(fetch(LOZOYA_LUDOTECA))
++    if 'La Ludoteca de Lozoya abre sus puertas al público' not in description:
++        raise ValueError('No se pudo confirmar la apertura pública de la ludoteca de Lozoya')
++    return [{
++        'id': 'ocio-madrid-lozoya-ludoteca-municipal', 'title': 'Ludoteca municipal de Lozoya',
++        'municipality': 'Lozoya', 'province': 'Madrid', 'venue': 'Ludoteca municipal',
++        'source': LOZOYA_LUDOTECA, 'permanent': True, 'category': 'ocio', 'setting': 'interior',
++        'leisureType': 'centro-ocio', 'image': 'workshop',
++        'description': 'Espacio de juego municipal abierto al público. El Ayuntamiento anuncia talleres en diciembre '
++                       'y un horario de lunes a viernes de 16:00 a 20:00 a partir de enero de 2027. '
++                       'Consulta las sesiones y condiciones de acceso antes de ir.',
++    }]
++
++
++def collect_source(key, fetch, today):
++    collectors = {
++        'madrid_sierra_buitrago': _buitrago,
++        'madrid_sierra_villavieja': _villavieja,
++        'madrid_sierra_lozoya': _lozoya_ludoteca,
++    }
++    return collectors[key](fetch, today)
+diff --git a/scripts/sources/madrid_sierra_recintos.json b/scripts/sources/madrid_sierra_recintos.json
+new file mode 100644
+index 0000000..e49ef09
+--- /dev/null
++++ b/scripts/sources/madrid_sierra_recintos.json
+@@ -0,0 +1,320 @@
++{
++  "visits": {
++    "monasterio-paular": {
++      "title": "Visita guiada al Monasterio de El Paular",
++      "municipality": "Rascafría",
++      "source": "https://www.monasteriodeelpaular.com/reservarvisita",
++      "booking": "https://www.monasteriodeelpaular.com/reservarvisita",
++      "venue": "Real Monasterio de Santa María de El Paular · Carretera M-604, km 27,5",
++      "description": "Visita guiada a la zona monástica con acceso al claustro y a las exposiciones. Reserva previa obligatoria y tarifa infantil. Consulta las sesiones y los cierres festivos en el monasterio.",
++      "evidence": "se admiten visitas con reserva previa",
++      "tariff": "GENERAL:\\s*([\\d.,]+)\\s*€",
++      "priceNote": "Tarifa general de la visita guiada. El monasterio publica tarifa infantil.",
++      "category": "cultura",
++      "image": "museum",
++      "setting": "interior",
++      "duration": 90
++    },
++    "hayedo-montejo": {
++      "title": "Visitas guiadas del Hayedo de Montejo",
++      "municipality": "Montejo de la Sierra",
++      "source": "https://www.comunidad.madrid/centros/centro-educacion-ambiental-hayedo-montejo",
++      "booking": "https://www.sierradelrincon.org/",
++      "evidence": "sendas guiadas gratuitas",
++      "category": "naturaleza",
++      "image": "forest",
++      "setting": "exterior",
++      "price": 0,
++      "venue": "Centro de Información de la Sierra del Rincón · Calle Real, 64",
++      "description": "Itinerarios guiados con aforo limitado. Se necesita un pase gratuito, que se recoge en el centro de información. Consulta el sorteo de plazas en línea y las fechas de cierre."
++    },
++    "el-cuadron": {
++      "title": "Centro de Educación Ambiental Valle del Lozoya",
++      "municipality": "Garganta de los Montes",
++      "source": "https://www.comunidad.madrid/centros/centro-educacion-ambiental-valle-lozoya",
++      "evidence": "talleres, cursos, charlas y exposiciones",
++      "category": "naturaleza",
++      "image": "forest",
++      "venue": "Centro de Educación Ambiental Valle del Lozoya · Carretera M-604, km 3,3",
++      "description": "En El Cuadrón puedes conocer el valle a través de exposiciones y rutas de ecoturismo. Consulta la agenda y reserva los talleres o las visitas guiadas que lo requieran. El centro publica horarios y cierres."
++    },
++    "picasso-buitrago": {
++      "title": "Museo Picasso · Colección Eugenio Arias",
++      "municipality": "Buitrago del Lozoya",
++      "source": "https://www.comunidad.madrid/centros/museo-picasso-coleccion-eugenio-arias",
++      "evidence": "la entrada al museo picasso de buitrago del lozoya\u00a0? es gratuita|visitas gratuitas",
++      "category": "cultura",
++      "image": "museum",
++      "setting": "interior",
++      "price": 0,
++      "venue": "Plaza de Picasso, 1",
++      "description": "Dibujos, fotografías, cerámicas y otros regalos de Picasso a su amigo y barbero Eugenio Arias. El museo ofrece visitas guiadas gratuitas los domingos, salvo en agosto. Consulta los festivos y horarios."
++    },
++    "hiruela-museo-molino": {
++      "title": "Museo Etnográfico y Molino Harinero",
++      "municipality": "La Hiruela",
++      "source": "https://www.sierranortemadrid.org/espacio-cultural/museo-etnografico-molino-harinero/",
++      "evidence": "viernes 10:00.*domingo 10:00",
++      "category": "cultura",
++      "image": "museum",
++      "venue": "Museo Etnográfico · Calle Herrerías, 2",
++      "description": "Explora una casa serrana recreada con piezas de los vecinos. Puedes continuar hacia el molino pasando por el colmenar tradicional. El museo publica horario de viernes a domingo."
++    },
++    "horcajuelo-museo-fragua": {
++      "title": "Museo Etnográfico y Fragua de Horcajuelo",
++      "municipality": "Horcajuelo de la Sierra",
++      "source": "https://www.sierranortemadrid.org/espacio-cultural/museo-etnografico-y-fragua-de-horcajuelo/",
++      "evidence": "actividad gratuita",
++      "category": "cultura",
++      "image": "museum",
++      "setting": "interior",
++      "price": 0,
++      "venue": "Museo Etnológico · Travesía Carretera, 1",
++      "description": "Visita una vivienda serrana y el antiguo taller del herrero para descubrir cómo se hacía el pan o se trabajaba el hierro. Apertura de viernes a domingo con horario de temporada."
++    },
++    "lozoyuela-museo": {
++      "title": "Museo Etnográfico de Lozoyuela",
++      "municipality": "Lozoyuela-Navas-Sieteiglesias",
++      "source": "https://www.sierranortemadrid.org/espacio-cultural/museo-etnografico-lozoyuela/",
++      "evidence": "casas de los maestros",
++      "tariff": "(\\d+(?:[.,]\\d{1,2})?)\\s*€ por persona",
++      "category": "cultura",
++      "image": "museum",
++      "setting": "interior",
++      "venue": "Avenida de Madrid, 40, Lozoyuela",
++      "description": "Una antigua Casa de los Maestros reúne objetos de cocina, ganadería y labranza para descubrir cómo se vivía en el pueblo. Consulta el horario de apertura en la ficha."
++    },
++    "torremocha-agricultura": {
++      "title": "Museo Regional de Agricultura",
++      "municipality": "Torremocha de Jarama",
++      "source": "https://www.sierranortemadrid.org/espacio-cultural/museo-regional-de-agricultura/",
++      "evidence": "entrada al museo con visita guiada",
++      "tariff": "entrada al museo con visita guiada:\\s*(\\d+(?:[.,]\\d{1,2})?)\\s*€",
++      "priceNote": "Tarifa de la visita guiada.",
++      "category": "cultura",
++      "image": "museum",
++      "venue": "Polígono artesanal Torrearte · Calle Torrearte, 3",
++      "description": "Colección de máquinas y herramientas del campo. Hay piezas también en las calles del pueblo. La visita guiada incluye el museo, la iglesia y salas de exposiciones. Consulta horarios."
++    },
++    "puentesviejas-juegos": {
++      "title": "Museo y parque de Juegos Tradicionales",
++      "municipality": "Puentes Viejas",
++      "source": "https://turismo.puentesviejas.org/museo-de-juegos-tradicionales-serrada",
++      "evidence": "en el exterior se encuentran varias zonas l[uú]dicas",
++      "category": "cultura",
++      "image": "museum",
++      "venue": "Museo de Juegos Tradicionales, Serrada de la Fuente",
++      "description": "Descubre juguetes y juegos de otras generaciones y prueba en la zona exterior la petanca, la herradura o la rana. Consulta al Ayuntamiento el acceso a la exposición interior."
++    },
++    "cervera-sentidos": {
++      "title": "Museo de los Sentidos de Cervera de Buitrago",
++      "municipality": "Cervera de Buitrago",
++      "source": "https://embalsedelatazar.es/cervera-de-buitrago/",
++      "evidence": "t[uú]nel de los sentidos",
++      "category": "cultura",
++      "image": "museum",
++      "setting": "interior",
++      "venue": "Calle Iglesia, 1 bis",
++      "description": "La flora y la fauna del embalse se descubren con el tacto, el oído, el olfato y la vista en un circuito sensorial. Contacta con la Mancomunidad para confirmar la apertura."
++    },
++    "berrueco-agua-canteria": {
++      "title": "Paseo por el Museo de la Cantería",
++      "municipality": "El Berrueco",
++      "source": "https://www.elberrueco.org/oficina-de-turismo-municipal/",
++      "evidence": "visitas guiadas.*museo de la canter[ií]a",
++      "category": "cultura",
++      "image": "museum",
++      "setting": "exterior",
++      "price": 0,
++      "venue": "Casco urbano de El Berrueco",
++      "description": "Paseo por libre para descubrir antiguas piezas de granito y herramientas de los canteros repartidas por las calles de El Berrueco. Para completar la visita, consulta el acceso al Museo del Agua."
++    },
++    "puebla-valle-suenos": {
++      "title": "Valle de los Sueños · esculturas al aire libre",
++      "municipality": "Puebla de la Sierra",
++      "source": "https://puebladelasierra.es/turismo/que-hacer-y-visitar/",
++      "evidence": "valle de los sue[ñn]os.*esculturas",
++      "category": "cultura",
++      "image": "museum",
++      "setting": "exterior",
++      "price": 0,
++      "venue": "Valle de los Sueños, Puebla de la Sierra",
++      "description": "Paseo libre para descubrir esculturas contemporáneas integradas en el paisaje del pueblo. La oficina municipal de turismo también informa sobre visitas guiadas a los museos."
++    },
++    "salmoral-pradena": {
++      "title": "Laguna del Salmoral y observatorio de aves",
++      "municipality": "Prádena del Rincón",
++      "source": "https://www.sierranortemadrid.org/espacio-natural/laguna-del-salmoral/",
++      "evidence": "observatorio de aves",
++      "category": "naturaleza",
++      "image": "forest",
++      "setting": "exterior",
++      "price": 0,
++      "venue": "Laguna del Salmoral · Carretera M-130, km 2",
++      "description": "Un paseo junto al agua permite ver un jardín de rocas y buscar aves desde la caseta. La ficha de turismo enlaza a la Senda del Agua y publica sus condiciones de accesibilidad."
++    },
++    "dehesa-acebeda": {
++      "title": "Área recreativa Parque Dehesa de la Acebeda",
++      "municipality": "La Acebeda",
++      "source": "https://www.sierranortemadrid.org/espacio-natural/parque-dehesa-de-la-acebeda/",
++      "evidence": "juegos infantiles",
++      "category": "naturaleza",
++      "image": "forest",
++      "setting": "exterior",
++      "price": 0,
++      "venue": "Parque Dehesa de la Acebeda · Carretera M-978",
++      "description": "Paseo y merienda en un área arbolada con juegos infantiles, mesas, sendas y pequeñas cascadas. El acceso está a la entrada de La Acebeda desde Robregordo."
++    },
++    "bosque-finlandes": {
++      "title": "Paseo del Puente del Perdón al Bosque Finlandés",
++      "municipality": "Rascafría",
++      "source": "https://www.sierranortemadrid.org/espacio-natural/bosque-finlandes/",
++      "evidence": "puente del perd[óo]n",
++      "category": "naturaleza",
++      "image": "forest",
++      "setting": "exterior",
++      "price": 0,
++      "venue": "Puente del Perdón, frente al Monasterio de El Paular",
++      "description": "Paseo por libre desde el Puente del Perdón para conocer el bosque de abedules y la laguna de Rascafría. Consulta los avisos del parque y permanece en los caminos señalizados."
++    },
++    "granja-prados-montes": {
++      "title": "Granjeros por un día en Prados Montes",
++      "municipality": "Montejo de la Sierra",
++      "source": "https://www.sierranortemadrid.org/plan/granjeros-por-un-dia/",
++      "evidence": "salidas desde montejo de la sierra",
++      "tariff": "(\\d+(?:[.,]\\d{1,2})?)\\s*€\\s*/?\\s*4\\s*[-–]\\s*12 a[ñn]os",
++      "priceNote": "Tarifa de 4 a 12 años. Consulta la tarifa adulta; menores de 4 gratis según la fuente.",
++      "operator": true,
++      "category": "talleres",
++      "image": "workshop",
++      "setting": "exterior",
++      "duration": 120,
++      "venue": "Granja Prados Montes, salida desde Montejo de la Sierra",
++      "description": "Conoce el rebaño y participa en tareas del huerto que cambian según la estación. La granja anuncia visitas los sábados de 11:00 a 13:00 con reserva previa."
++    },
++    "cosecha-bustarviejo": {
++      "title": "Cosecha en familia en la Huerta de Abril",
++      "municipality": "Bustarviejo",
++      "source": "https://www.sierranortemadrid.org/plan/cosecha-en-familia/",
++      "evidence": "visita guiada e infusi[óo]n de bienvenida",
++      "tariff": "(\\d+(?:[.,]\\d{1,2})?)\\s*€ por ni[ñn]o",
++      "priceNote": "Tarifa infantil. Consulta la tarifa adulta y el coste de lo recolectado.",
++      "operator": true,
++      "category": "talleres",
++      "image": "workshop",
++      "setting": "exterior",
++      "duration": 120,
++      "venue": "La Huerta de Abril, Bustarviejo",
++      "description": "Visita guiada para aprender qué se cultiva en cada temporada y participar en la cosecha. Anuncian turnos de 11:00 a 13:00. Contacta para concertar la visita."
++    },
++    "caperuza-bustarviejo": {
++      "title": "Pastor y quesero por un día en La Caperuza",
++      "municipality": "Bustarviejo",
++      "source": "https://www.sierranortemadrid.org/plan/pastor-y-quesero-por-un-dia/",
++      "evidence": "se pueden consultar las fechas en su web",
++      "tariff": "desde\\s*(\\d+(?:[.,]\\d{1,2})?)\\s*€ por persona",
++      "priceNote": "Desde la tarifa publicada para la visita.",
++      "operator": true,
++      "category": "talleres",
++      "image": "workshop",
++      "venue": "Quesería La Caperuza · Calle Hiruelo, s/n",
++      "description": "Visita guiada para conocer el rebaño, el trabajo de perros pastores y la elaboración de queso. La visita a los animales se hace en la finca Dehesa del Valle. Reserva y consulta las fechas con el operador."
++    },
++    "burros-somosierra": {
++      "title": "Paseos en burro por Somosierra",
++      "municipality": "Somosierra",
++      "source": "https://www.sierranortemadrid.org/plan/rutas-en-burro-por-somosierra/",
++      "evidence": "actividades de ocio en somosierra para toda la familia",
++      "tariff": "(\\d+(?:[.,]\\d{1,2})?)\\s*€\\s*/\\s*hora",
++      "priceNote": "Tarifa por hora publicada por el organizador.",
++      "operator": true,
++      "category": "naturaleza",
++      "image": "forest",
++      "setting": "exterior",
++      "venue": "Grupo Cerem, Somosierra",
++      "description": "Paseo familiar por caminos de Somosierra con el operador local. Anuncian la actividad todo el año previa consulta. Confirma la ruta, las edades y el punto de encuentro al reservar."
++    },
++    "pony-torrelaguna": {
++      "title": "Paseo en poni en la Finca Equilibrium",
++      "municipality": "Torrelaguna",
++      "source": "https://www.sierranortemadrid.org/plan/paseo-en-pony/",
++      "evidence": "paseo en pony para los m[aá]s peque[ñn]os",
++      "tariff": "(\\d+(?:[.,]\\d{1,2})?)\\s*€\\s*persona",
++      "operator": true,
++      "category": "deporte",
++      "image": "sport",
++      "setting": "exterior",
++      "duration": 30,
++      "venue": "Finca Equilibrium · N-320, km 334,55",
++      "description": "Paseo infantil de media hora con casco incluido. La finca publica turnos de martes a domingo. Confirma la edad y la plaza con el recinto."
++    },
++    "monteholiday-granja": {
++      "title": "Visita guiada a la granja y el huerto de Monte Holiday",
++      "municipality": "Gargantilla del Lozoya y Pinilla de Buitrago",
++      "source": "https://monteholiday.com/actividades/granja-mh/",
++      "booking": "https://monteholiday.com/actividades/",
++      "evidence": "visita para toda la familia",
++      "tariff": "y ni[ñn]os\\s*(\\d+(?:[.,]\\d{1,2})?)\\s*€",
++      "priceNote": "Tarifa infantil publicada. Consulta la tarifa de adulto.",
++      "operator": true,
++      "category": "talleres",
++      "image": "workshop",
++      "setting": "exterior",
++      "venue": "Monte Holiday Ecoturismo, Gargantilla del Lozoya",
++      "description": "Visita con guía a los animales y al huerto ecológico los fines de semana, según temporada. Reserva previa con una persona adulta. Confirma si se admiten visitantes sin alojamiento el día elegido."
++    },
++    "monteholiday-aventura": {
++      "title": "Parque multiaventura de Monte Holiday",
++      "municipality": "Gargantilla del Lozoya y Pinilla de Buitrago",
++      "source": "https://monteholiday.com/tirolina-en-madrid-para-ninos/",
++      "booking": "https://monteholiday.com/actividades/",
++      "evidence": "aventura para toda la familia",
++      "tariff": "precio desde\\s*(\\d+(?:[.,]\\d{1,2})?)\\s*€",
++      "priceNote": "Desde la tarifa publicada del parque.",
++      "operator": true,
++      "category": "ocio",
++      "leisureType": "parque-aventura",
++      "image": "sport",
++      "setting": "exterior",
++      "ageMin": 4,
++      "duration": 60,
++      "venue": "Monte Holiday Ecoturismo, Gargantilla del Lozoya",
++      "description": "Circuito de habilidad en altura para familias, anunciado desde los 4 años. Reserva previa. Confirma el turno, la dificultad del circuito y si se admiten visitantes sin alojamiento."
++    }
++  },
++  "walks": {
++    "por-la-dehesa-boyal-de-montejo": ["Por la Dehesa Boyal de Montejo", "Montejo de la Sierra"],
++    "entre-pozas-y-huertos": ["Entre pozas y huertos", "Bustarviejo"],
++    "senda-del-arroyo-de-sestil-del-maillo-y-de-la-ladera-de-mojonavalle": ["Senda del arroyo de Sestil del Maillo", "Canencia"],
++    "por-la-trocha-del-arroyo-ciguenuela": ["Trocha del arroyo Cigüeñuela", "Braojos"],
++    "senda-para-todos-reduena": ["Senda para todos de Redueña", "Redueña"],
++    "senda-por-los-robles-centenarios": ["Senda por los robles centenarios", "Puebla de la Sierra"],
++    "al-puente-romano": ["Paseo al puente romano", "El Berrueco"],
++    "ecosistemas-vivos": ["Ecosistemas vivos", "La Cabrera"],
++    "camino-de-la-ermita-de-ntra-sra-de-los-dolores": ["Camino de la ermita de Nuestra Señora de los Dolores", "Horcajuelo de la Sierra"],
++    "senda-de-los-prados": ["Senda de los prados", "Cervera de Buitrago"],
++    "ruta-de-los-oficios": ["Ruta de los Oficios", "Pinilla del Valle"],
++    "ruta-de-las-callejas-de-navalafuente": ["Ruta de las callejas de Navalafuente", "Navalafuente"],
++    "ermita-ntra-sra-de-los-prados": ["Camino a la ermita de Nuestra Señora de los Prados", "Garganta de los Montes"],
++    "la-reguera-y-la-dehesa-de-horcajo": ["La reguera y la dehesa de Horcajo", "Horcajo de la Sierra-Aoslos"],
++    "senda-del-lino": ["Senda del Lino", "Villavieja del Lozoya"],
++    "camino-de-las-huertas": ["Camino de las Huertas", "Patones"],
++    "el-molino-de-paredes": ["Paseo al molino de Paredes", "Puentes Viejas"]
++  },
++  "murals": {
++    "alameda-del-valle-alegria-del-prado": ["Alameda del Valle", "Alameda del Valle", "Busca la gran cigüeña del mural de Alegría del Prado."],
++    "berzosa-del-lozoya-doa-oa": ["Berzosa del Lozoya", "Berzosa del Lozoya", "Descubre la jara pringosa en el mural de Doa Oa y cómo crece en el paisaje de la zona."],
++    "cabanillas-de-la-sierra-miquel-wert": ["Cabanillas de la Sierra", "Cabanillas de la Sierra", "Busca el ciervo de la fábula de Esopo y el pregonero en la obra de Miquel Wert."],
++    "el-atazar-marta-lapena": ["El Atazar", "El Atazar", "Descubre la pintura de Marta Lapeña mientras recorres las calles del pueblo."],
++    "el-vellon-mon-devane": ["El Vellón", "El Vellón", "Identifica los objetos del pastor en el mural de Mon Devane."],
++    "gandullas-manu-cardiel": ["Piñuécar-Gandullas", "Gandullas", "Encuentra las herramientas escondidas en las escenas de la fragua de Manu Cardiel."],
++    "gascones-repo": ["Gascones", "Gascones", "Busca los cencerros que lleva la figura del mural de Repo y en qué se parecen a los del ganado."],
++    "la-serna-del-monte-cain-ferreras": ["La Serna del Monte", "La Serna del Monte", "Descubre qué significaba el apretón de manos del mural de Caín Ferreras."],
++    "lozoya-miguel-peralta": ["Lozoya", "Lozoya", "Busca a los vecinos y los bueyes del carro pintado por Miguel Peralta a partir de una foto antigua."],
++    "madarcos-virginia-bersabe": ["Madarcos", "Madarcos", "Observa las manos y el vestido de flores que pintó Virginia Bersabé en la calle Panza."],
++    "robledillo-de-la-jara-pekolejo": ["Robledillo de la Jara", "Robledillo de la Jara", "Encuentra los ramos de jaras en la obra de Pekolejo mientras paseas por el pueblo."],
++    "robregordo-eva-mena": ["Robregordo", "Robregordo", "Busca el ave migratoria que pintó Eva Mena junto a una rama de acebo."],
++    "valdemanco-sortwo": ["Valdemanco", "Valdemanco", "Descubre cómo se disfrazan las vaquillas de Carnaval en el mural de Sortwo."],
++    "venturada-cotos-de-monterrey-brea": ["Venturada", "Cotos de Monterrey, Venturada", "Busca al gamo alado y al corzo con alas de milano en el depósito pintado por Brea."]
++  }
++}
+diff --git a/scripts/sources/madrid_sierra_recintos.py b/scripts/sources/madrid_sierra_recintos.py
+new file mode 100644
+index 0000000..26da794
+--- /dev/null
++++ b/scripts/sources/madrid_sierra_recintos.py
+@@ -0,0 +1,112 @@
++"""Visitas, actividades y paseos familiares con oferta pública en Sierra Norte."""
++import json
++import re
++from functools import lru_cache
++from pathlib import Path
++
++from .agenda_text import text
++from .ocio_bolas_independientes import NON_CONTENT
++
++
++PREFIX = 'madrid_sierra_visita_'
++TOURISM = 'https://www.sierranortemadrid.org'
++MURALS = f'{TOURISM}/espacio-cultural/paredes-que-hablan/'
++DATA = Path(__file__).with_name('madrid_sierra_recintos.json')
++FIELDS = re.compile(
++    r'<h2\b[^>]*>\s*(Punto de salida|Distancia|Tiempo|Dificultad):\s*</h2>'
++    r'\s*</div>\s*<div[^>]*>(.*?)</div>',
++    re.I | re.S,
++)
++
++
++@lru_cache(maxsize=1)
++def source_data():
++    return json.loads(DATA.read_text(encoding='utf-8'))
++
++
++def source_entries():
++    data = source_data()
++    visits = {
++        PREFIX + key: (plan['title'], plan['source']) + (('venue',) if plan.get('operator') else ())
++        for key, plan in data['visits'].items()
++    }
++    return {
++        **visits,
++        PREFIX + 'murales': ('Paredes que Hablan · Turismo Sierra Norte', MURALS),
++        **{
++            PREFIX + key: (title, f'{TOURISM}/ruta/{key}/')
++            for key, (title, _) in data['walks'].items()
++        },
++    }
++
++
++def collect_walk(key, walk, fetch):
++    title, municipality = walk
++    source = f'{TOURISM}/ruta/{key}/'
++    fields = {label.casefold(): text(value) for label, value in FIELDS.findall(fetch(source))}
++    difficulty = re.fullmatch(r'([1-5])\s*/\s*5', fields.get('dificultad', ''))
++    distance = fields.get('distancia')
++    if not difficulty or not distance or not fields.get('punto de salida'):
++        raise ValueError(f'No se puede confirmar la información de la ruta {title}')
++    if int(difficulty[1]) > 2:
++        return []
++    return [{
++        'title': title,
++        'municipality': municipality,
++        'source': source,
++        'venue': fields['punto de salida'],
++        'description': f'Paseo por libre. La ficha de turismo indica {distance} y dificultad {difficulty[1]}/5. '
++                       'Consulta el mapa del recorrido y el estado del camino antes de salir.',
++        'time': f"Tiempo de marcha indicado: {fields['tiempo']}" if fields.get('tiempo') else '',
++        'category': 'naturaleza',
++        'image': 'forest',
++        'setting': 'exterior',
++        'price': 0,
++    }]
++
++
++def collect_murals(murals, fetch):
++    markup = fetch(MURALS)
++    if not re.search(r'<h2\b[^>]*>\s*Los murales\s*</h2>', markup, re.I):
++        raise ValueError('No se puede confirmar el inventario de murales de Sierra Norte')
++    plans = []
++    for slug, (municipality, place, hint) in murals.items():
++        source = f'{TOURISM}/espacio-cultural/{slug}/'
++        if source not in markup:
++            continue
++        plans.append({
++            'id': f'{PREFIX}mural-{slug}',
++            'title': f'Paredes que Hablan · {place}',
++            'municipality': municipality,
++            'source': source,
++            'venue': f'Mural Paredes que Hablan, {place}',
++            'description': f'{hint} Es una obra al aire libre del proyecto comarcal. Consulta el mapa de la ficha para encontrarla.',
++            'category': 'cultura',
++            'image': 'museum',
++            'setting': 'exterior',
++            'price': 0,
++        })
++    return plans
++
++
++def collect_source(key, fetch, today):
++    plan_key = key[len(PREFIX):]
++    data = source_data()
++    if plan_key in data['walks']:
++        plans = collect_walk(plan_key, data['walks'][plan_key], fetch)
++    elif plan_key == 'murales':
++        plans = collect_murals(data['murals'], fetch)
++    else:
++        plan = dict(data['visits'][plan_key])
++        content = text(NON_CONTENT.sub(' ', fetch(plan['source'])))
++        if not re.search(plan.pop('evidence'), content, re.I):
++            raise ValueError(f"No se puede confirmar la oferta pública de {plan['title']}")
++        plan.pop('operator', None)
++        tariff = plan.pop('tariff', '')
++        if tariff:
++            match = re.search(tariff, content, re.I)
++            plan['price'] = float(match[1].replace(',', '.')) if match else None
++            if not match:
++                plan.pop('priceNote', None)
++        plans = [plan]
++    return [{'id': key, **plan, 'province': 'Madrid', 'permanent': True, 'date': None} for plan in plans]
+diff --git a/scripts/update_agendas.py b/scripts/update_agendas.py
+index ddb815c..ea73634 100644
+--- a/scripts/update_agendas.py
++++ b/scripts/update_agendas.py
+@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
+ from urllib.request import Request, urlopen
+ from zoneinfo import ZoneInfo
+ 
+-from sources import madrid_alrededores, madrid_municipios_nuevos
++from sources import madrid_alrededores, madrid_municipios_nuevos, madrid_sierra_municipal, madrid_sierra_recintos
+ from sources.madrid_instituciones_mncn import URL as MNCN_URL
+ from sources.barcelona_municipal import collect_municipal as collect_barcelona_municipal
+ from sources.barcelona_municipal import source_entries as barcelona_municipal_sources
+@@ -73,6 +73,10 @@ SOURCES = {
+     'madrid_programas_revisados': ('Programas municipales revisados · Madrid',
+                                   'https://www.comunidad.madrid/administracion-local/municipios-comunidad-madrid',
+                                   'reviewed'),
++    'madrid_sierra_comarcal': ('Agenda turística · Sierra Norte de Madrid',
++                              'https://www.sierranortemadrid.org/eventos/'),
++    'madrid_sierra_cabanillas': ('Agenda · Ayuntamiento de Cabanillas de la Sierra',
++                                'https://cabanillasdelasierra.es/agenda'),
+     'madrid_instituciones_real': ('El Real Junior · Teatro Real',
+                                   'https://www.teatroreal.es/es/temporada-actual/real-junior'),
+     'madrid_instituciones_mncn': ('Actividades familiares · Museo Nacional de Ciencias Naturales', MNCN_URL),
+@@ -139,6 +143,8 @@ GROUP_COLLECTORS = {}
+ for entries, collect in (
+     (madrid_municipios_nuevos.source_entries, madrid_municipios_nuevos.collect_source),
+     (madrid_alrededores.source_entries, madrid_alrededores.collect_source),
++    (madrid_sierra_municipal.source_entries, madrid_sierra_municipal.collect_source),
++    (madrid_sierra_recintos.source_entries, madrid_sierra_recintos.collect_source),
+     (barcelona_municipal_sources, collect_barcelona_municipal),
+     (ball_park_sources, collect_ball_park),
+     (theme_park_sources, collect_parques),
