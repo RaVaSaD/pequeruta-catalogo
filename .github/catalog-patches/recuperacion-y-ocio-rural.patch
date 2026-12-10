@@ -1,0 +1,1136 @@
+diff --git a/scripts/sources/granada_familias.py b/scripts/sources/granada_familias.py
+new file mode 100644
+index 0000000..4e9ba40
+--- /dev/null
++++ b/scripts/sources/granada_familias.py
+@@ -0,0 +1,117 @@
++"""Calendario público de Cultura de la Diputación de Granada."""
++import json
++import logging
++import re
++from concurrent.futures import ThreadPoolExecutor
++from urllib.parse import urljoin
++
++from .agenda_text import EXCLUDED, FAMILY, classify, date_from, prices, slug, text
++from .expansion_este import municipality
++from .ocio_eventos_fechas import dated, upcoming
++
++
++URL = 'https://www.dipgra.es/servicios/areas/cultura/index.html?page=1'
++CALENDAR = re.compile(r'var jsonCalendario\s*=\s*(\[.*?\]);', re.S)
++EVENT_PATH = re.compile(r'/servicios/areas/cultura/eventos/[\w-]+/')
++EVENT = re.compile(r'<div class="formatter EventoAlhambra\b(.*?)(?=<script\b)', re.S)
++FIELD = re.compile(
++    r'<div class="etiqueta[^"]*"[^>]*>(.*?)</div>\s*<div class="valor"[^>]*>(.*?)</div>',
++    re.S,
++)
++DATE = re.compile(r'^(\d{1,2})\s+([a-z]+)\s+(20\d{2})$', re.I)
++TIME = re.compile(r'\b([01]\d|2[0-3]):[0-5]\d\b')
++AGE = re.compile(r'\ba partir de (?:los )?(\d{1,2}) años\b', re.I)
++PUBLIC = re.compile(
++    r'\b(?:p[uú]blico\s*:?\s*(?:familiar|infantil)|todos los p[uú]blicos'
++    r'|niñ[oa]s y (?:sus )?familias)\b',
++    re.I,
++)
++LOCALITIES = {'mairena': 'Nevada', 'puerto-lope': 'Moclín', 'cozvijar': 'Villamena'}
++log = logging.getLogger('pequeruta')
++
++
++def heading(markup, style):
++    match = re.search(r'<h[12] class="' + style + r'"[^>]*>(.*?)</h[12]>', markup, re.S)
++    return text(match[1]).strip('“”" ') if match else ''
++
++
++def event_details(markup, source, expected_date, identifier):
++    event = EVENT.search(markup)
++    if not event:
++        raise ValueError(f'No se encontró la ficha de Cultura de Granada en {source}')
++    fields = {slug(text(label)): text(value) for label, value in FIELD.findall(event[1])}
++    headline = heading(event[1], 'tituloCabecera')
++    title = heading(event[1], 'tituloBloqueContenido') or heading(event[1], 'subTituloCabecera') or headline
++    content = text(event[1])
++    if EXCLUDED.search(content) or re.search(r'\b(?:funci[oó]n escolar|solo para colegios)\b', content, re.I):
++        return None
++    if not (PUBLIC.search(content) or FAMILY.search(f'{headline} {title}')):
++        return None
++    match = DATE.fullmatch(fields.get('fecha', ''))
++    if not match or dated(*match.groups()) != expected_date:
++        return None
++    town = ''
++    for label in ('organiza', 'colabora'):
++        council = re.match(r'^Ayuntamiento de (.+?)(?:\s+[-–|]\s+|$)', fields.get(label, ''), re.I)
++        if council:
++            place = council[1].strip()
++            town = municipality(place, 'Granada') or LOCALITIES.get(slug(place))
++            if town:
++                break
++    venue = fields.get('lugar')
++    if not (town and title and venue):
++        return None
++    hour = TIME.search(fields.get('hora', ''))
++    age = AGE.search(content)
++    setting = None
++    if re.search(r'\b(?:pasacalles|pasacaller)\b', headline, re.I) or re.match(r'^plaza\b', venue, re.I):
++        setting = 'exterior'
++    elif re.search(r'\b(?:auditorio|teatro|biblioteca|sal[oó]n|edificio|casa de la cultura|cine)\b', venue, re.I):
++        setting = 'interior'
++    category, image = classify(f'{title} {headline}')
++    return {
++        'id': f'granada-diputacion-{identifier}', 'title': title, 'source': source, 'date': expected_date.isoformat(),
++        'municipality': town, 'province': 'Granada', 'venue': venue, 'setting': setting, 'category': category,
++        'image': image, 'time': hour[0] if hour else '', 'ageMin': int(age[1]) if age else None,
++        'price': prices(fields.get('precio', '')),
++        'description': 'Actividad de la agenda provincial de Granada. Consulta los detalles en la ficha oficial.',
++    }
++
++
++def collect(fetch, today):
++    match = CALENDAR.search(fetch(URL))
++    if not match:
++        raise ValueError('No se encontró el calendario de Cultura de Granada')
++    items = json.loads(match[1])
++    scheduled = {}
++    for item in items:
++        path, days = item.get('url', ''), item.get('date', ())
++        if not (EVENT_PATH.fullmatch(path) and len(days) == 2 and days[0] == days[1]):
++            continue
++        day = date_from(days[0], '%Y-%m-%d')
++        identifier = item.get('id', '')
++        if upcoming(day, today) and re.fullmatch(r'[a-z0-9-]{8,50}', identifier):
++            scheduled[path] = (day, identifier)
++
++    def read(item):
++        path, (day, identifier) = item
++        source = urljoin(URL, path)
++        try:
++            return event_details(fetch(source), source, day, identifier), None
++        except (OSError, ValueError) as error:
++            return None, error
++
++    plans, failures = {}, []
++    with ThreadPoolExecutor(max_workers=5) as executor:
++        for plan, failure in executor.map(read, scheduled.items()):
++            if plan:
++                key = (plan['municipality'], plan['date'], plan['time'], slug(plan['title']))
++                plans.setdefault(key, plan)
++            if failure:
++                failures.append(failure)
++    if failures and not plans:
++        raise ValueError(f'No se pudieron leer las fichas del calendario de Granada: {failures[0]}')
++    if failures:
++        log.warning('Cultura de Granada: %d fichas no accesibles', len(failures))
++    with_time = {(town, day, title) for town, day, time, title in plans if time}
++    return [plan for (town, day, time, title), plan in plans.items() if time or (town, day, title) not in with_time]
+diff --git a/scripts/sources/madrid_muestra_libro.py b/scripts/sources/madrid_muestra_libro.py
+index 5c4b996..a23315b 100644
+--- a/scripts/sources/madrid_muestra_libro.py
++++ b/scripts/sources/madrid_muestra_libro.py
+@@ -1,4 +1,5 @@
+ """Exposiciones y cuentacuentos itinerantes del Portal del Lector de Madrid."""
++import logging
+ import re
+ from concurrent.futures import ThreadPoolExecutor
+ from datetime import date, timedelta
+@@ -18,8 +19,11 @@ EDITION = re.compile(r'<div class="field--content--item field--content--item--co
+ EDITION_ID = re.compile(r'aria-controls="edition-details-(\d+)"')
+ DATES = re.compile(r'<p class="field--content--item--dates">(.+?)</p>', re.S)
+ PLACE = re.compile(r'<p class="field--content--item--place">(.+?)</p>', re.S)
+-CENTER = re.compile(r'href="(/centros/[^"]+)"')
++CENTER = re.compile(r'href="(?:https://www\.comunidad\.madrid)?(/centros/[^"]+)"')
+ MUNICIPALITY = re.compile(r'<div class="field field--name-term-madrid-municipality\b[^>]*>(.+?)</div>', re.S)
++PORTAL_EDITION = re.compile(r'<div class="entity entity-paragraphs-item paragraphs-item-event-edition" id="(\d+)">')
++PORTAL_PLACE = re.compile(r'Lugar de celebración</h3>\s*(<(?:a|span)\b.*?</(?:a|span)>)', re.S)
++PORTAL_DATES = re.compile(r'<h4>\s*<span>Fechas</span>\s*</h4>(.*?)</div>', re.S)
+ MONTHS = 'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split()
+ MONTH = '(' + '|'.join(MONTHS) + ')'
+ FULL_DAY = r'(\d{1,2}) de ' + MONTH + r' de (20\d{2})'
+@@ -29,6 +33,32 @@ HOUR = re.compile(r'\b([01]\d|2[0-3]):([0-5]\d)\b')
+ UNLINKED_VENUES = {
+     'Biblioteca del Edificio Polivalente de Gargantilla del Lozoya': 'Gargantilla del Lozoya y Pinilla de Buitrago',
+ }
++CENTERS = {
++    'biblioteca-centro-comarcal-humanidades-cardenal-gonzaga-sierra-norte': 'La Cabrera',
++    'biblioteca-miguel-hernandez': 'Madrid',
++    'biblioteca-municipal-almudena-grandes-mostoles': 'Móstoles',
++    'biblioteca-municipal-carmen-martin-gaite-boalo': 'El Boalo',
++    'biblioteca-municipal-casa-cultura': 'Griñón',
++    'biblioteca-municipal-cobena': 'Cobeña',
++    'biblioteca-municipal-colmenarejo': 'Colmenarejo',
++    'biblioteca-municipal-eugenio-arias': 'Buitrago del Lozoya',
++    'biblioteca-municipal-francisco-umbral': 'Majadahonda',
++    'biblioteca-municipal-luis-gongora': 'Villaviciosa de Odón',
++    'biblioteca-municipal-miguel-cervantes-algete': 'Algete',
++    'biblioteca-municipal-miguel-hernandez-san-martin-valdeiglesias': 'San Martín de Valdeiglesias',
++    'biblioteca-municipal-miraflores-sierra': 'Miraflores de la Sierra',
++    'biblioteca-municipal-navacerrada': 'Navacerrada',
++    'biblioteca-municipal-paracuellos-jarama': 'Paracuellos de Jarama',
++    'biblioteca-municipal-pedrezuela': 'Pedrezuela',
++    'biblioteca-municipal-tielmes': 'Tielmes',
++    'biblioteca-publica-municipal-angel-gonzalez': 'Madrid',
++    'biblioteca-publica-municipal-david-gistau': 'Madrid',
++    'biblioteca-publica-municipal-maria-zambrano': 'Madrid',
++    'centro-lectura-olmeda-fuentes': 'Olmeda de las Fuentes',
++    'centro-lectura-perales-tajuna': 'Perales de Tajuña',
++    'centro-lectura-rozas-puerto-real': 'Rozas de Puerto Real',
++}
++log = logging.getLogger('pequeruta')
+ 
+ 
+ def _month(name):
+@@ -83,12 +113,47 @@ def _editions(markup, today, stories):
+         )
+ 
+ 
++def _portal_editions(markup, today, stories):
++    parts = PORTAL_EDITION.split(markup)
++    if len(parts) == 1:
++        raise ValueError('El Portal del Lector no mostró las ediciones de la Muestra')
++    for identifier, edition in zip(parts[1::2], parts[2::2]):
++        dates, place = PORTAL_DATES.search(edition), PORTAL_PLACE.search(edition)
++        if not (dates and place):
++            continue
++        when = _schedule(text(dates[1]), stories)
++        if when and when[1] >= today and when[0] <= today + timedelta(days=120):
++            center = CENTER.search(place[1])
++            yield identifier, when, text(place[1]), urljoin(ORIGIN, center[1]) if center else '', None
++
++
++def _program(fetch, today, source, stories):
++    try:
++        return source, list(_editions(fetch(source), today, stories))
++    except (OSError, ValueError) as error:
++        alternate = source.replace('/actividades/', '/portal-lector/actividad/')
++        log.info('Muestra del Libro: se consulta el Portal del Lector tras fallar %s: %s', source, error)
++        return alternate, list(_portal_editions(fetch(alternate), today, stories))
++
++
++def _resolve_center(fetch, url):
++    if town := CENTERS.get(url.rsplit('/', 1)[-1]):
++        return town
++    try:
++        return _center_town(fetch, url)
++    except (OSError, ValueError) as error:
++        log.warning('Muestra del Libro: no se pudo resolver la sede %s: %s', url, error)
++        return ''
++
++
+ def collect(fetch, today):
+-    editions = [(url, stories, edition) for url, stories in PROGRAMS
+-                for edition in _editions(fetch(url), today, stories)]
++    editions = []
++    for url, stories in PROGRAMS:
++        source, rows = _program(fetch, today, url, stories)
++        editions.extend((source, stories, edition) for edition in rows)
+     centers = sorted({edition[3] for _, _, edition in editions if edition[3]})
+     with ThreadPoolExecutor(max_workers=4) as executor:
+-        towns = dict(zip(centers, executor.map(lambda url: _center_town(fetch, url), centers)))
++        towns = dict(zip(centers, executor.map(lambda url: _resolve_center(fetch, url), centers)))
+     plans = []
+     for source, stories, (identifier, (start, end, hour), venue, center, price) in editions:
+         town = towns.get(center) or UNLINKED_VENUES.get(venue)
+diff --git a/scripts/sources/ocio_pueblos.py b/scripts/sources/ocio_pueblos.py
+new file mode 100644
+index 0000000..bc25df1
+--- /dev/null
++++ b/scripts/sources/ocio_pueblos.py
+@@ -0,0 +1,210 @@
++"""Ludotecas y recintos con juego abierto que publican su acceso directamente."""
++from dataclasses import dataclass
++from datetime import date
++from typing import Optional
++
++from .ocio_bolas_independientes import Venue, collect_venue
++from .ocio_eventos_fechas import indoor_plan, upcoming
++
++
++PREFIX = 'ocio_pueblos_'
++SCHOOL_MONTHS = (1, 2, 3, 4, 5, 6, 9, 10, 11, 12)
++OCTOBER_TO_JUNE = (1, 2, 3, 4, 5, 6, 10, 11, 12)
++COURSE_END = date(2027, 6, 30)
++
++
++@dataclass(frozen=True)
++class Ludoteca(Venue):
++    kind: str = 'centro-ocio'
++    opening_months: tuple = SCHOOL_MONTHS
++    valid_until: Optional[date] = None
++
++
++MUNICIPAL = {
++    'polan': Ludoteca(
++        'Ludoteca municipal de Polán', 'Polán', 'Toledo',
++        'https://aytopolan.es/ayuntamiento/tablon-de-anuncios/1022-ludoteca-municipal-curso-2026-2027',
++        'Ludoteca Municipal de Polán', r'para ni[ñn]os y ni[ñn]as de 3 a 12 a[ñn]os',
++        'Juego y actividades durante el curso, de lunes a viernes de 16:00 a 19:00. Hay un seguro obligatorio de 10 € por curso. Consulta las plazas con el Ayuntamiento.',
++        ages=(3, 12), valid_until=COURSE_END,
++    ),
++    'villaseca': Ludoteca(
++        'Ludoteca municipal de Villaseca de la Sagra', 'Villaseca de la Sagra', 'Toledo',
++        'https://villasecadelasagra.es/es/noticias/apertura-de-inscripciones-para-la-ludoteca-de-villaseca-de-la-sagra-curso-20262027',
++        'Ludoteca Municipal de Villaseca de la Sagra', r'servicio de ludoteca municipal',
++        'Ludoteca municipal durante el curso, de octubre a junio. La cuota publicada es de 10 € al mes. Consulta plazas e inscripción.',
++        opening_months=OCTOBER_TO_JUNE, valid_until=COURSE_END,
++    ),
++    'villaluenga': Ludoteca(
++        'Ludoteca municipal Triciclo', 'Villaluenga de la Sagra', 'Toledo',
++        'https://www.villaluengadelasagra.es/',
++        'Ludoteca Municipal Triciclo', r'ludoteca.{0,170}(?:2026.{0,10}2027|plazas son limitadas)',
++        'Servicio infantil durante el curso escolar. Las plazas son limitadas y el plazo ordinario ya terminó. Consulta con el Ayuntamiento si se admiten altas fuera de plazo.',
++        valid_until=COURSE_END,
++    ),
++    'santacruz': Ludoteca(
++        'Ludoteca municipal de Santa Cruz de la Zarza', 'Santa Cruz de la Zarza', 'Toledo',
++        'https://www.santacruzdelazarza.es/ayuntamiento/tabl%C3%B3n-de-anuncios/2944-ludoteca-municipal-curso-2026-2027',
++        'Ludoteca Municipal de Santa Cruz de la Zarza', r'ludoteca municipal curso 2026\s*[/–-]\s*2027',
++        'Ludoteca del Plan Corresponsables para familias del municipio. En periodo escolar abre las tardes laborables. Consulta los requisitos, las plazas y las aperturas en días no lectivos con Servicios Sociales.',
++        valid_until=COURSE_END,
++    ),
++    'esquivias': Ludoteca(
++        'Ludoteca municipal de Esquivias', 'Esquivias', 'Toledo',
++        'https://esquivias.es/noticias/ven-descubrir-la-ludoteca-de-esquivias-0',
++        'Ludoteca Municipal de Esquivias', r'del 1 de octubre de 2026 al 30 de junio de 2027',
++        'Juego en grupos de lunes a jueves por la tarde durante el curso, con algunos viernes especiales. Admite a menores nacidos entre 2015 y 2022. La cuota publicada es de 20 € al mes.',
++        opening_months=OCTOBER_TO_JUNE, valid_until=COURSE_END,
++    ),
++    'laguardia': Ludoteca(
++        'Ludoteca municipal de La Guardia', 'La Guardia', 'Toledo',
++        'https://laguardiatoledo.es/ludoteca-municipal-2026-2027/',
++        'Escuela Infantil C.A.I.', r'servicio de ludoteca infantil gratuita',
++        'Ludoteca gratuita de lunes a viernes de 16:30 a 19:30 para familias del municipio con menores nacidos entre 2019 y 2024. Consulta los requisitos y las plazas del curso.',
++        opening_months=OCTOBER_TO_JUNE, valid_until=COURSE_END,
++    ),
++    'sisante': Ludoteca(
++        'Ludoteca municipal de Sisante', 'Sisante', 'Cuenca',
++        'https://www.sisante.es/informacion/2026/09/22/inscripcion-a-la-ludoteca-municipal/',
++        'Ludoteca Municipal de Sisante', r'ocio, juego y acompa[ñn]amiento durante las tardes del curso escolar',
++        'Juego y acompañamiento durante las tardes del curso escolar para menores escolarizados de 3 a 12 años. Consulta plazas e inscripción con el Ayuntamiento.',
++        ages=(3, 12), valid_until=COURSE_END,
++    ),
++    'perdiguera': Ludoteca(
++        'Ludoteca municipal de Perdiguera', 'Perdiguera', 'Zaragoza',
++        'https://perdiguera.es/ludoteca-municipal-curso-2026-2027/',
++        'Ludoteca Municipal de Perdiguera', r'espacio de ocio, juego y convivencia',
++        'Ludoteca municipal con actividades de juego y convivencia para la infancia. Consulta las plazas, la cuota y la inscripción del curso con el Ayuntamiento.',
++        valid_until=COURSE_END,
++    ),
++    'santaeulalia': Ludoteca(
++        'Ludoteca municipal de Santa Eulalia', 'Santa Eulalia', 'Teruel',
++        'https://www.santaeulaliadelcampo.com/nuevos-horarios-de-la-ludoteca/',
++        'Ludoteca Municipal de Santa Eulalia', r'curso 2026\s*/\s*2027',
++        'Ludoteca con apertura los fines de semana, festivos y vacaciones escolares según el calendario publicado. El curso termina el 13 de junio de 2027.',
++        opening_months=OCTOBER_TO_JUNE, valid_until=date(2027, 6, 13),
++    ),
++    'haro': Ludoteca(
++        'Ludoteca de invierno de Haro', 'Haro', 'La Rioja',
++        'https://www.haro.org/es/noticias/detalles/6682',
++        'Ludoteca Municipal de Haro', r'(?:ludoteca de invierno|en caso de haber plazas disponibles)',
++        'Juego por las tardes de lunes a viernes de 17:00 a 19:00, con entrada a las 17:00 o a las 18:00. De primero de Infantil a cuarto de Primaria. La admisión durante el curso depende de las plazas.',
++        valid_until=COURSE_END,
++    ),
++    'calahorra': Ludoteca(
++        'Ludoteca municipal de Calahorra', 'Calahorra', 'La Rioja',
++        'https://calahorra.es/centro-joven/la-ludoteca/ludoteca-curso-escolar/',
++        'Calle Paletillas, 21', r'ludoteca (?:curso escolar|municipal)',
++        'Ludoteca durante el curso escolar para menores de segundo de Infantil a quinto de Primaria. Consulta la inscripción y las plazas disponibles en el Centro Joven.',
++    ),
++    'tarazona': Ludoteca(
++        'Ludoteca municipal de Tarazona', 'Tarazona', 'Zaragoza',
++        'https://www.tarazona.es/ludoteca-municipal',
++        'Calle Ciudad de Teruel, 6', r'4\s*(?:y|a)\s*14 a[ñn]os',
++        'Ludoteca de lunes a viernes de 16:30 a 20:00 durante el curso para menores de 4 a 14 años. Los de 3 años pueden acceder si están escolarizados. Requiere inscripción.',
++        ages=(3, 14), opening_months=OCTOBER_TO_JUNE,
++    ),
++    'alagon': Ludoteca(
++        'Ludoteca municipal de Alagón', 'Alagón', 'Zaragoza',
++        'https://alagon.es/areas/infancia-y-juventud/',
++        'Calle Francisco Vililla, 24–26', r'la ludoteca es un espacio inclusivo',
++        'Ludoteca con juegos simbólicos y actividades para menores de 3 a 11 años. Consulta los horarios, los periodos de cierre y el proceso de inscripción.',
++        ages=(3, 11),
++    ),
++    'almansa': Ludoteca(
++        'Juego libre en la Ludoteca Municipal de Almansa', 'Almansa', 'Albacete',
++        'https://almansa.es/la-concejalia-de-infancia-presenta-una-nueva-programacion-de-actividades-para-el-curso-2026-2027',
++        'Ludoteca Municipal de Almansa', r'posibilidad de adquirir entradas para sesiones individuales',
++        'La Ludoteca Municipal ofrece entradas para sesiones de tarde durante el curso y juego libre en algunos sábados de 11:00 a 13:00. Consulta fechas, plazas y condiciones antes de ir.',
++        tariff=r'sesiones individuales por\s+([\d.,]+)\s*(?:euros|€)',
++        price_note='Desde el precio publicado para una sesión individual de tarde.',
++        valid_until=COURSE_END,
++    ),
++}
++
++VENUES = {
++    'worldjump_illescas': Venue(
++        'Trampolines y parque de bolas de WorldJump Illescas', 'Illescas', 'Toledo',
++        'https://www.worldjump.com/illescas/', 'Avenida de las Naciones, 31',
++        r'entrada de 60 minutos',
++        'Sesiones con entrada para el parque cubierto de trampolines, piscina de bolas y área infantil. Los peques de hasta 4 años deben ir acompañados. Se requieren calcetines antideslizantes.',
++        booking='https://reserva.worldjump.com/illescas',
++        tariff=r'entrada de 60 minutos\s+([\d.,]+)\s*€',
++        price_note='Desde la entrada de una hora de lunes a jueves.',
++    ),
++    'worldjump_alcazar': Venue(
++        'Trampolines y parque de bolas de WorldJump Alcázar', 'Alcázar de San Juan', 'Ciudad Real',
++        'https://www.worldjump.com/alcazar/', 'Carretera de Herencia, s/n',
++        r'entrada de 60 minutos',
++        'Trampolines, piscina de bolas y área de juego infantil con entrada para sesiones. Los peques de hasta 4 años deben ir acompañados. Se requieren calcetines antideslizantes.',
++        booking='https://ecom.roller.app/worldjumpalcazardesanjuan/ventasgeneral/es/home',
++        tariff=r'entrada de 60 minutos\s+([\d.,]+)\s*€',
++        price_note='Desde la entrada de una hora de lunes a jueves.',
++    ),
++    'pekepolis': Venue(
++        'Parque infantil Pekepolis', 'Armilla', 'Granada', 'https://www.pekepolis.es/',
++        'Parque Comercial Albán', r'juego (?:libre )?por horas, sin reserva',
++        'Parque cubierto con bolas, colchonetas y una pequeña ciudad de juego simbólico. El recinto recomienda el acceso de 3 a 8 años y establece una altura máxima de 1,40 m.',
++        tariff=r'lunes a jueves\s+([\d.,]+)\s*€',
++        price_note='Desde la primera hora de lunes a jueves fuera de festivos y vacaciones.',
++    ),
++    'jumping_zaratan': Venue(
++        'Jumping Sport · Centro de Ocio Equinoccio Park', 'Zaratán', 'Valladolid',
++        'https://www.boleravalladolid.es/', 'Centro Comercial Equinoccio Park',
++        r'uso obligatorio de los calcetines oficiales jumping sport',
++        'Parque cubierto de trampolines con sesiones de juego. El centro también cuenta con bolera infantil y máquinas recreativas. Consulta duración, horarios, precios y condiciones de cada actividad.',
++        kind='centro-ocio',
++    ),
++}
++
++VILLAESCUSA_NOTICE = 'https://villaescusa.es/ludoteca-navidad-4/'
++VILLAESCUSA_FORM = 'https://villaescusa.es/wp-content/uploads/2026/11/Solicitud-MODELO-DOMICILIACION.pdf'
++VILLAESCUSA_DEADLINE = date(2026, 12, 14)
++VILLAESCUSA_DAYS = {
++    **{date(2026, 12, day): 'Pabellón Municipal' for day in (23, 24, 28, 29, 30, 31)},
++    **{date(2027, 1, day): 'Centro Multiusos' for day in (4, 5, 7, 8)},
++}
++
++
++def source_entries():
++    return {
++        **{f'{PREFIX}{key}': (venue.name, venue.url) for key, venue in MUNICIPAL.items()},
++        **{f'{PREFIX}{key}': (venue.name, venue.url, 'venue') for key, venue in VENUES.items()},
++        f'{PREFIX}villaescusa': ('Ayuntamiento de Villaescusa · Ludoteca de Navidad', VILLAESCUSA_NOTICE),
++    }
++
++
++def collect_source(key, fetch, today):
++    local_key = key[len(PREFIX):]
++    if local_key == 'villaescusa':
++        return villaescusa_plans(key, fetch, today)
++    if local_key in MUNICIPAL:
++        venue = MUNICIPAL[local_key]
++        if venue.valid_until and today > venue.valid_until:
++            return []
++    else:
++        venue = VENUES[local_key]
++    return collect_venue(key, venue, fetch)
++
++
++def villaescusa_plans(key, fetch, today):
++    if today > VILLAESCUSA_DEADLINE:
++        return []
++    sessions = [(day, venue) for day, venue in VILLAESCUSA_DAYS.items() if upcoming(day, today)]
++    if not sessions:
++        return []
++    if VILLAESCUSA_FORM not in fetch(VILLAESCUSA_NOTICE):
++        raise ValueError('No se encontró el formulario oficial de la ludoteca de Villaescusa')
++    plans = []
++    for day, venue in sessions:
++        plan = indoor_plan(
++            f'{key}-{day}', 'Ludoteca de Navidad de Villaescusa', VILLAESCUSA_NOTICE,
++            'Villaescusa', 'Cantabria', venue, day, leisure_type='centro-ocio',
++        )
++        plan.update(
++            time='08:00–15:00',
++            booking=VILLAESCUSA_FORM,
++            description='Ludoteca municipal de vacaciones de 08:00 a 15:00 con entrada y salida flexibles. La inscripción al programa cuesta 25 € y se presenta en el registro municipal hasta el 14 de diciembre.',
++        )
++        plans.append(plan)
++    return plans
+diff --git a/scripts/sources/recuperacion_madrid_norte.py b/scripts/sources/recuperacion_madrid_norte.py
+new file mode 100644
+index 0000000..5ca8036
+--- /dev/null
++++ b/scripts/sources/recuperacion_madrid_norte.py
+@@ -0,0 +1,172 @@
++"""Planes familiares con ficha local en siete municipios de Madrid."""
++import re
++from datetime import date
++
++from .agenda_text import text
++from .ocio_bolas_independientes import NON_CONTENT
++
++
++PREFIX = 'recuperacion_madrid_norte_'
++COBENA_NAVIDAD = 'https://www.ayto-cobena.org/noticias/programa-de-navidad-en-cobena-diciembre-2026'
++COBENA_CARTELES = 'https://www.ayto-cobena.org/media/w35b2psl/carteles-navidad-cobe%C3%B1a-2026.pdf'
++PERMANENT = {
++    'alcala_cervantes': {
++        'title': 'Museo Casa Natal de Cervantes', 'municipality': 'Alcalá de Henares',
++        'source': 'https://www.comunidad.madrid/centros/museo-casa-natal-cervantes',
++        'evidence': r'entrada al Museo Casa Natal de Cervantes\s+es gratuita',
++        'venue': 'Museo Casa Natal de Cervantes, calle Mayor, 48', 'price': 0,
++        'description': 'Visita a una casa del Siglo de Oro con salas que recrean cómo se vivía en los siglos XVI y XVII.',
++        'category': 'cultura', 'setting': 'interior', 'image': 'museum',
++    },
++    'cobena_bebeteca': {
++        'title': 'Bebeteca y sala infantil de Cobeña', 'municipality': 'Cobeña',
++        'source': 'https://www.ayto-cobena.org/servicios-al-ciudadano/biblioteca/espacios-y-secciones',
++        'evidence': r'Sala Infantil y Juvenil.{0,1500}Bebeteca',
++        'venue': 'Biblioteca Municipal de Cobeña', 'ageMin': 0,
++        'description': 'Bebeteca, cuentos, cómics y puestos de lectura con mobiliario adaptado a distintas edades.',
++        'category': 'cultura', 'setting': 'interior', 'image': 'museum',
++    },
++    'colmenarejo_ermita': {
++        'title': 'Área recreativa La Ermita', 'municipality': 'Colmenarejo',
++        'source': 'https://www.comunidad.madrid/medio-ambiente/parque-regional-curso-medio-rio-guadarrama-su-entorno',
++        'evidence': r'Área Recreativa 30\s*:\s*La Ermita\s*\(Colmenarejo\)',
++        'venue': 'Área recreativa La Ermita, acceso por la Cañada Real', 'price': 0,
++        'description': 'Paseo y merienda en un encinar del parque regional con mesas de pícnic y vistas de la sierra.',
++        'category': 'naturaleza', 'setting': 'exterior', 'image': 'forest',
++    },
++    'boalo_ermita': {
++        'title': 'Paseo y pícnic junto a la ermita de San Isidro', 'municipality': 'El Boalo',
++        'source': 'https://elboalo-cerceda-mataelpino.org/rutas-de-senderismo/',
++        'evidence': r'[Ee]rmita de San Isidro Labrador.{0,1000}zona recreativa equipada',
++        'venue': 'Ermita de San Isidro Labrador, paraje de Las Laderas', 'price': 0,
++        'description': 'Desde El Boalo, sigue el inicio suave de la ruta hacia Mataelpino durante algo más de un kilómetro hasta la zona de pícnic junto a la ermita.',
++        'category': 'naturaleza', 'setting': 'exterior', 'image': 'forest',
++    },
++    'grinon_parque': {
++        'title': 'Parque infantil de la Llanada', 'municipality': 'Griñón',
++        'source': 'https://grinon.es/municipio/parques-y-jardines',
++        'evidence': r'Parque infantil\s+C\. de la Llanada con C\. Rda de los Valles',
++        'venue': 'Calle de la Llanada con Ronda de los Valles', 'price': 0,
++        'description': 'Parque municipal de juegos al aire libre en el cruce de la Llanada y la Ronda de los Valles.',
++        'category': 'ocio', 'setting': 'exterior', 'image': 'forest',
++    },
++    'navacerrada_biblioteca': {
++        'title': 'Lectura en la sección infantil de Navacerrada', 'municipality': 'Navacerrada',
++        'source': 'https://www.aytonavacerrada.org/biblioteca/',
++        'evidence': r'Lectura y Consulta en Sala.{0,200}puestos en la sección infantil',
++        'venue': 'Biblioteca Municipal de Navacerrada',
++        'description': 'Lectura en sala con puestos infantiles. La biblioteca publica también sus cuentacuentos y talleres.',
++        'category': 'cultura', 'setting': 'interior', 'image': 'museum',
++    },
++    'olmeda_pintores': {
++        'title': 'Ruta de los Pintores', 'municipality': 'Olmeda de las Fuentes',
++        'source': 'https://turismo.olmedadelasfuentes.es/pintores-de-la-olmeda',
++        'evidence': r'La ruta de los pintores.{0,70}recorre los domicilios de los pintores',
++        'venue': 'Plaza de la Villa y casco urbano', 'price': 0,
++        'description': 'Paseo por libre por las calles del pueblo, con paneles y reproducciones de obras en las antiguas casas de los pintores. El recorrido tiene cuestas.',
++        'category': 'cultura', 'setting': 'exterior', 'image': 'museum',
++    },
++}
++
++PROGRAMS = {
++    'alcala_tadeo_jones': {
++        'title': 'Tadeo Jones 3: La tabla esmeralda', 'municipality': 'Alcalá de Henares',
++        'source': 'https://culturalcala.es/item_event/tadeo-jones-3-la-tablaesmeralda/',
++        'evidence': r'Especialmente recomendada para la infancia.{0,1500}Entrada gratuita hasta completar aforo',
++        'markup_evidence': '2026-12-11T18:00',
++        'venue': 'Auditorio Gilitos, calle Padre Llanos, 2', 'time': '18:00',
++        'ageMin': 0, 'price': 0, 'duration': 89, 'dates': ['2026-12-11'],
++        'description': 'Cine de animación especialmente recomendado para la infancia. Entrada libre hasta completar el aforo.',
++        'category': 'cultura', 'setting': 'interior', 'image': 'theater',
++    },
++    'alcala_colorin_colorado': {
++        'title': 'Ni colorín ni colorado', 'municipality': 'Alcalá de Henares',
++        'source': 'https://culturalcala.es/item_event/ni-colorin-ni-colorado/',
++        'evidence': r'20 de diciembre de 2026, 12:00.{0,500}colorín ni colorado',
++        'venue': 'Auditorio Gilitos, calle Padre Llanos, 2', 'time': '12:00', 'price': 3, 'dates': ['2026-12-20'],
++        'description': 'Espectáculo que reinterpreta la historia de Caperucita, Rapunzel y otros dos cuentos tradicionales.',
++        'category': 'cultura', 'setting': 'interior', 'image': 'theater',
++    },
++    'cobena_cuentacuentos': {
++        'title': 'Cuentacuentos en la Casa de la Cultura', 'municipality': 'Cobeña',
++        'source': f'{COBENA_CARTELES}#page=4', 'verification_url': COBENA_NAVIDAD,
++        'evidence': r'Carteles Navidad Cobeña 2026', 'markup_evidence': '/media/w35b2psl/',
++        'venue': 'Casa de la Cultura de Cobeña', 'time': '18:00', 'dates': ['2026-12-11'],
++        'description': 'Sesión infantil de cuentos en la Casa de la Cultura, anunciada en el cartel municipal.',
++        'category': 'cultura', 'setting': 'interior', 'image': 'theater',
++    },
++    'cobena_cobejuega': {
++        'title': 'Cobejuega', 'municipality': 'Cobeña',
++        'source': f'{COBENA_CARTELES}#page=1', 'verification_url': COBENA_NAVIDAD,
++        'evidence': r'Carteles Navidad Cobeña 2026', 'markup_evidence': '/media/w35b2psl/',
++        'venue': 'Cancha Fuente de Arriba', 'time': '17:30–19:30', 'dates': ['2026-12-11', '2026-12-18'],
++        'ageMin': 4, 'ageMax': 12, 'description': 'Juegos deportivos municipales para niños y niñas de 4 a 12 años.',
++        'category': 'deporte', 'image': 'sport',
++    },
++    'boalo_espectaculo_navidad': {
++        'title': 'Espectáculo infantil de Navidad en El Boalo', 'municipality': 'El Boalo',
++        'source': 'https://elboalo-cerceda-mataelpino.org/programacion-especial-de-navidad-2026-2027/',
++        'evidence': r'Programa(?:ción|cion) Especial de Navidad 2026[–-]2027',
++        'markup_evidence': '/wp-content/uploads/2026/12/programacion',
++        'venue': 'Casa de Cultura de El Boalo', 'time': '12:00', 'dates': ['2026-12-26'],
++        'description': 'Espectáculo infantil ofrecido por AEBocema dentro del programa municipal de Navidad.',
++        'category': 'cultura', 'setting': 'interior', 'image': 'theater',
++    },
++    'colmenarejo_navidad': {
++        'title': 'Talleres infantiles y visita de Papá Noel', 'municipality': 'Colmenarejo',
++        'source': 'https://www.ayto-colmenarejo.com/?p=31697',
++        'evidence': r'24 de diciembre.{0,200}talleres infantiles de Navidad.{0,200}11[.:]30.{0,250}13 h.{0,300}Sala Multiusos de la Plaza de la Constitución',
++        'venue': 'Sala Multiusos, Plaza de la Constitución', 'time': '11:30', 'dates': ['2026-12-24'],
++        'description': 'Taller infantil para decorar adornos, posavasos o calcetines navideños. Papá Noel llega a las 13:00.',
++        'category': 'talleres', 'setting': 'interior', 'image': 'workshop',
++    },
++    'grinon_camino_belen': {
++        'title': 'Camino a Belén', 'municipality': 'Griñón',
++        'source': 'https://www.bandomovil.com/grinon/1691140/1',
++        'evidence': r'12 y 19 de diciembre de 2026.{0,250}19:00 h.{0,250}Teatro Municipal de Griñón.{0,150}Entradas a 5\s*€',
++        'venue': 'Teatro Municipal de Griñón', 'time': '19:00', 'price': 5, 'dates': ['2026-12-12', '2026-12-19'],
++        'description': 'El grupo local Los Taratros representa el viaje de María y José a Belén. Consulta en el anuncio la venta anticipada.',
++        'category': 'cultura', 'setting': 'interior', 'image': 'theater',
++    },
++    'navacerrada_postales': {
++        'title': 'Diseña tarjetas postales navideñas', 'municipality': 'Navacerrada',
++        'source': 'https://www.aytonavacerrada.org/talleres-infantiles-de-navidad-2/',
++        'evidence': r'30 de diciembre\s*:\s*Diseña tarjetas postales navideñas\.?\s*(?!COMPLETO)4 de enero',
++        'venue': 'Aula municipal, calle Julio González Villasante, 5', 'time': '11:30–13:30', 'ageMin': 4,
++        'booking': 'https://docs.google.com/forms/d/e/1FAIpQLSdIrlHq914pD6L4X_1rTkRpmNZ-hoz1qiFZoUZ-Qrz-3DJPQA/viewform',
++        'price': 5, 'priceNote': 'Por niño. Pago en efectivo el día del taller.', 'dates': ['2026-12-30'],
++        'description': 'Taller infantil con inscripción previa. Los niños participan de forma autónoma, supervisados por el personal.',
++        'category': 'talleres', 'setting': 'interior', 'image': 'workshop',
++    },
++    'olmeda_mercadillo': {
++        'title': 'Mercadillo de Navidad de Olmeda de las Fuentes', 'municipality': 'Olmeda de las Fuentes',
++        'source': 'https://www.olmedadelasfuentes.es/-43',
++        'evidence': r'12 de diciembre de 2026 de 12[,:]00 a 19[,:]00\s*h',
++        'venue': 'Plaza de la Villa', 'time': '12:00–19:00', 'dates': ['2026-12-12'],
++        'description': 'Puestos de artesanía, música, actividades para familias, migas alcarreñas y presentación del belén municipal.',
++        'category': 'ocio', 'setting': 'exterior', 'image': 'workshop',
++    },
++}
++
++
++def source_entries():
++    return {f'{PREFIX}{key}': (plan['title'], plan.get('verification_url', plan['source']))
++            for key, plan in {**PERMANENT, **PROGRAMS}.items()}
++
++
++def collect_source(key, fetch, today):
++    local_key = key[len(PREFIX):]
++    permanent = local_key in PERMANENT
++    plan = dict(PERMANENT[local_key] if permanent else PROGRAMS[local_key])
++    dates = [value for value in plan.pop('dates', []) if date.fromisoformat(value) >= today]
++    if not permanent and not dates:
++        return []
++    markup = fetch(plan.pop('verification_url', plan['source']))
++    content = text(NON_CONTENT.sub(' ', markup))
++    markup_evidence = plan.pop('markup_evidence', '')
++    if markup_evidence not in markup or not re.search(plan.pop('evidence'), content, re.I):
++        raise ValueError(f'La ficha oficial no contiene los datos esperados: {plan["title"]}')
++    plan['province'] = 'Madrid'
++    if permanent:
++        return [{**plan, 'id': key, 'permanent': True}]
++    return [{**plan, 'id': f'{key}-{value}', 'date': value} for value in dates]
+diff --git a/scripts/sources/recuperacion_madrid_sur.json b/scripts/sources/recuperacion_madrid_sur.json
+new file mode 100644
+index 0000000..48def7a
+--- /dev/null
++++ b/scripts/sources/recuperacion_madrid_sur.json
+@@ -0,0 +1,401 @@
++{
++  "pedrezuela_biblioteca": {
++    "name": "Comunidad de Madrid · Biblioteca Municipal de Pedrezuela",
++    "url": "https://gestiona.comunidad.madrid/directorio_publicacion/comunidades/registro.cmd?id=12041",
++    "municipality": "Pedrezuela",
++    "province": "Madrid",
++    "plans": [
++      {
++        "key": "lectura",
++        "title": "Lectura en la sala infantil de Pedrezuela",
++        "venue": "Biblioteca Municipal · Calle del Polideportivo, 10",
++        "description": "Sala infantil y juvenil de acceso libre para pasar un rato leyendo en familia. La biblioteca publica sus horarios y cuenta con actividades infantiles en su programación.",
++        "evidence": [
++          "Biblioteca Municipal de Pedrezuela",
++          "Sala infantil",
++          "Acceso libre"
++        ],
++        "category": "cultura",
++        "image": "museum",
++        "setting": "interior",
++        "price": 0,
++        "lat": 40.7479676,
++        "lon": -3.5997607
++      }
++    ]
++  },
++  "pedrezuela_deportes": {
++    "name": "Ayuntamiento de Pedrezuela · Navidad Deportiva",
++    "url": "https://www.pedrezuelalineaverde.es/lv/comunicaciones.asp?comunicacion=665649&page=6",
++    "municipality": "Pedrezuela",
++    "province": "Madrid",
++    "plans": [
++      {
++        "key": "navidad-deportiva",
++        "title": "Navidad Deportiva de Pedrezuela",
++        "venue": "Pabellón Municipal de Deportes",
++        "description": "Tarde de juegos y actividades deportivas para menores de 3 a 14 años. Inscripción del 1 al 15 de diciembre y plazas limitadas.",
++        "evidence": [
++          "Navidad Deportiva",
++          "Pabellón Municipal de Deportes",
++          "Diciembre 23 28 29 y 30",
++          "Enero 4 7 y 8",
++          "3 a 14 años"
++        ],
++        "category": "deporte",
++        "image": "sport",
++        "setting": "interior",
++        "time": "16:00 a 18:30",
++        "ageMin": 3,
++        "ageMax": 14,
++        "dates": [
++          "2026-12-23",
++          "2026-12-28",
++          "2026-12-29",
++          "2026-12-30",
++          "2027-01-04",
++          "2027-01-07",
++          "2027-01-08"
++        ]
++      }
++    ]
++  },
++  "perales_risco": {
++    "name": "Ayuntamiento de Perales de Tajuña · Centro del Risco de las Cuevas",
++    "url": "https://www.ayto-peralestajuna.org/paginas/centro-de-interpretacion-de-el-risco-de-las-cuevas",
++    "municipality": "Perales de Tajuña",
++    "province": "Madrid",
++    "plans": [
++      {
++        "key": "interpretacion",
++        "title": "Centro de Interpretación del Risco de las Cuevas",
++        "venue": "Calle Mayor Baja, 47",
++        "description": "Descubrid cómo se habitaban las cavidades prehistóricas del Risco en una antigua ermita rehabilitada. El centro es gratuito y el ayuntamiento publica su horario de fin de semana.",
++        "evidence": [
++          "Centro de Interpretación de El Risco de las Cuevas",
++          "Calle Mayor Baja",
++          "Entrada gratuita",
++          "sábados domingos y festivos"
++        ],
++        "category": "cultura",
++        "image": "museum",
++        "setting": "interior",
++        "price": 0
++      }
++    ]
++  },
++  "perales_mercado": {
++    "name": "Ayuntamiento de Perales de Tajuña · Mercado de Belén",
++    "url": "https://www.ayto-peralestajuna.org/actualidad/programacion-mercado-de-belen",
++    "municipality": "Perales de Tajuña",
++    "province": "Madrid",
++    "plans": [
++      {
++        "key": "hinchables",
++        "title": "Castillos hinchables del Mercado de Belén",
++        "venue": "Plaza de la Constitución",
++        "description": "El mercado navideño dedica la mañana a los castillos hinchables para el público infantil.",
++        "evidence": [
++          "Día 12 de diciembre",
++          "de 11 00 a 16 00",
++          "castillos hinchables",
++          "actividades gratuitas"
++        ],
++        "category": "ocio",
++        "image": "sport",
++        "setting": "exterior",
++        "date": "2026-12-12",
++        "time": "11:00 a 16:00",
++        "price": 0
++      },
++      {
++        "key": "talleres",
++        "title": "Pintacaras y talleres navideños del Mercado de Belén",
++        "venue": "Plaza de la Constitución",
++        "description": "Propuestas de manualidades navideñas y pintacaras para peques. La programación indica edad de 4 años en adelante.",
++        "evidence": [
++          "Día 12 de diciembre",
++          "12 00 a 14 00",
++          "pintacaras y talleres navideños",
++          "actividades gratuitas"
++        ],
++        "category": "talleres",
++        "image": "workshop",
++        "setting": "exterior",
++        "date": "2026-12-12",
++        "time": "12:00 a 14:00",
++        "ageMin": 4,
++        "price": 0
++      },
++      {
++        "key": "cuentacuentos",
++        "title": "Cuentacuentos teatralizado del Mercado de Belén",
++        "venue": "Plaza de la Constitución",
++        "description": "Cuentacuentos con interpretación teatral dentro del programa familiar del mercado navideño.",
++        "evidence": [
++          "Día 12 de diciembre",
++          "16 30 horas",
++          "cuentacuentos teatralizado",
++          "actividades gratuitas"
++        ],
++        "category": "cultura",
++        "image": "theater",
++        "setting": "exterior",
++        "date": "2026-12-12",
++        "time": "16:30",
++        "price": 0
++      },
++      {
++        "key": "belen",
++        "title": "Belén viviente del Mercado de Belén",
++        "venue": "Plaza de la Constitución",
++        "description": "La representación del belén viviente cierra el mercado navideño. Se anuncian dos pases, a las 18:30 y a las 19:30.",
++        "evidence": [
++          "Día 12 de diciembre",
++          "18 30",
++          "19 30",
++          "Belén Viviente",
++          "actividades gratuitas"
++        ],
++        "category": "cultura",
++        "image": "theater",
++        "setting": "exterior",
++        "date": "2026-12-12",
++        "time": "18:30 y 19:30",
++        "price": 0
++      }
++    ]
++  },
++  "rozas_castanos": {
++    "name": "Federación Madrileña de Montañismo · Ruta de los Castaños",
++    "url": "https://fmm.es/ruta-de-los-castanos-en-rozas-de-puerto-real/",
++    "municipality": "Rozas de Puerto Real",
++    "province": "Madrid",
++    "plans": [
++      {
++        "key": "sendero",
++        "title": "Ruta de los Castaños desde Rozas de Puerto Real",
++        "venue": "Casco urbano de Rozas de Puerto Real · inicio de la ruta",
++        "description": "La federación describe una ruta apta para familias sin dificultad técnica. El recorrido completo tiene 8,4 km y 191 m de desnivel. Podéis hacer un tramo más corto de ida y vuelta.",
++        "evidence": [
++          "Ruta de los Castaños en Rozas de Puerto Real",
++          "apta para familias con niños",
++          "8 4 kilómetros"
++        ],
++        "category": "naturaleza",
++        "image": "forest",
++        "setting": "exterior",
++        "price": 0
++      }
++    ]
++  },
++  "sanmartin_castillo": {
++    "name": "Ayuntamiento de San Martín de Valdeiglesias · Turismo",
++    "url": "https://www.sanmartindevaldeiglesias.es/municipio/turismo/",
++    "municipality": "San Martín de Valdeiglesias",
++    "province": "Madrid",
++    "plans": [
++      {
++        "key": "coracera",
++        "title": "Visita al Castillo de la Coracera",
++        "venue": "Castillo de la Coracera, San Martín de Valdeiglesias",
++        "description": "Fortaleza del siglo XV en el pueblo. La oficina municipal indica horarios de viernes a domingo y tarifa infantil. Consultad posibles cambios antes de ir.",
++        "evidence": [
++          "Castillo de la Coracera",
++          "Horarios de visita",
++          "Pensionistas y niños"
++        ],
++        "category": "cultura",
++        "image": "museum",
++        "priceNote": "Adultos 4 €. Niños y pensionistas 3 €."
++      }
++    ]
++  },
++  "sanmartin_auditorio": {
++    "name": "Auditorio de San Martín de Valdeiglesias · Programación y entradas",
++    "url": "https://sanmartin.sacatuentrada.es/es/productos/descripcion/cuento-de-navidad-3",
++    "municipality": "San Martín de Valdeiglesias",
++    "province": "Madrid",
++    "evidenceUrl": "https://sanmartin.sacatuentrada.es/",
++    "plans": [
++      {
++        "key": "cuento",
++        "title": "Cuento de Navidad · Espectáculo infantil",
++        "venue": "Auditorio Gustavo Pérez Puig",
++        "description": "Adaptación infantil del cuento de Charles Dickens con canciones en directo. Consulta el horario de la función y las entradas en la ficha.",
++        "evidence": [
++          "26 Diciembre 2026",
++          "espectaculo infantil",
++          "Auditorio Gustavo Pérez Puig",
++          "Cuento de Navidad de Charles Dickens"
++        ],
++        "category": "cultura",
++        "image": "theater",
++        "setting": "interior",
++        "date": "2026-12-26",
++        "booking": "https://sanmartin.sacatuentrada.es/es/productos/descripcion/cuento-de-navidad-3"
++      }
++    ]
++  },
++  "tielmes_museos": {
++    "name": "Ayuntamiento de Tielmes · Museos municipales",
++    "url": "https://www.tielmes.es/patrimonio",
++    "municipality": "Tielmes",
++    "province": "Madrid",
++    "plans": [
++      {
++        "key": "museos-rurales",
++        "title": "Casa Museo, Escuela Rural y Casa Cueva de Tielmes",
++        "venue": "Casa Museo y Escuela Rural · Calle Escuelas, 7",
++        "description": "Descubrid cómo era una escuela rural y luego visitad una vivienda excavada en la roca. El ayuntamiento anuncia una entrada conjunta para los dos museos y el lavadero y publica el horario especial en festivos.",
++        "evidence": [
++          "Casa Museo y Escuela Rural",
++          "El Museo Casa Cueva",
++          "La entrada es conjunta",
++          "menores de 6 años"
++        ],
++        "category": "cultura",
++        "image": "museum",
++        "setting": "interior",
++        "priceNote": "Entrada general 2 €. Gratis para menores de 6 años y personas empadronadas."
++      }
++    ]
++  },
++  "tielmes_campamento": {
++    "name": "Ayuntamiento de Tielmes · Campamento de Navidad",
++    "url": "https://www.tielmes.es/actualidad/campamento-de-navidad-2026",
++    "municipality": "Tielmes",
++    "province": "Madrid",
++    "plans": [
++      {
++        "key": "campamento",
++        "title": "Campamento de Navidad de Tielmes · 23 y 24 de diciembre",
++        "venue": "CEIP Carlos Ruiz",
++        "description": "Dos mañanas de talleres, deportes y juegos para alumnado de Educación Infantil y Primaria. Inscripciones del 9 al 16 de diciembre en el Ayuntamiento o el Auditorio Miguel de Cervantes.",
++        "evidence": [
++          "Campamento de Navidad 2026",
++          "23 y 24 de diciembre",
++          "Carlos Ruiz",
++          "Educación Infantil y Primaria",
++          "del 9 al 16 de diciembre"
++        ],
++        "category": "ocio",
++        "image": "sport",
++        "date": "2026-12-23",
++        "dateEnd": "2026-12-24",
++        "time": "09:00 a 14:00",
++        "priceNote": "Dos mañanas por 10 € para niños empadronados o alumnos del centro. 12 € para no empadronados."
++      }
++    ]
++  },
++  "villaviciosa_biblioteca": {
++    "name": "Biblioteca Municipal Luis de Góngora · Sala Juan Farias",
++    "url": "https://www.bibliotecaspublicas.es/villaviciosadeodon/Infantil-y-Juvenil/Sala-infantil-y-juvenil.html",
++    "municipality": "Villaviciosa de Odón",
++    "province": "Madrid",
++    "plans": [
++      {
++        "key": "sala-juan-farias",
++        "title": "Lectura en la sala infantil Juan Farias",
++        "venue": "Coliseo de la Cultura · Avenida del Príncipe de Asturias, 163",
++        "description": "Sala para leer en familia con libros para prelectores, infantil y juvenil. Consultad las horas de apertura y la programación de cuentos y talleres en la ficha oficial.",
++        "evidence": [
++          "Sala Infantil Juan Farias",
++          "Coliseo de la Cultura",
++          "0 y 13 años"
++        ],
++        "category": "cultura",
++        "image": "museum",
++        "setting": "interior",
++        "ageMin": 0,
++        "ageMax": 13,
++        "price": 0
++      }
++    ]
++  },
++  "villaviciosa_navidad": {
++    "name": "Ayuntamiento de Villaviciosa de Odón · Agenda de Navidad",
++    "url": "https://www.aytovillaviciosadeodon.es/es/agenda/navidad-en-villaviciosa-de-odon-7",
++    "municipality": "Villaviciosa de Odón",
++    "province": "Madrid",
++    "plans": [
++      {
++        "key": "infantil-bosque",
++        "title": "Espectáculo navideño infantil en El Bosque",
++        "venue": "Sede de la Entidad Urbanística El Bosque · Calle Bidasoa, 3",
++        "description": "Espectáculo infantil de la agenda municipal de Navidad. Entrada libre hasta completar el aforo.",
++        "evidence": [
++          "20 12 2026",
++          "Espectáculo navideño infantil",
++          "calle Bidasoa",
++          "Entrada libre"
++        ],
++        "category": "cultura",
++        "image": "theater",
++        "setting": "interior",
++        "date": "2026-12-20",
++        "time": "18:00",
++        "price": 0
++      },
++      {
++        "key": "judolandia",
++        "title": "Judolandia · Judo de iniciación para peques",
++        "venue": "Pabellón Francisco Valcárcel · Calle León, 59",
++        "description": "Actividad deportiva recomendada para niños de 3 a 12 años. La agenda municipal indica cómo inscribirse con el organizador.",
++        "evidence": [
++          "20 12 2026",
++          "Judolandia",
++          "3 a 12 años",
++          "Pabellón Francisco Valcárcel"
++        ],
++        "category": "deporte",
++        "image": "sport",
++        "setting": "interior",
++        "date": "2026-12-20",
++        "ageMin": 3,
++        "ageMax": 12
++      },
++      {
++        "key": "charlie",
++        "title": "Charlie y la fábrica de chocolate · Juegos y talleres",
++        "venue": "Salón Cívico · Plaza de la Constitución",
++        "description": "Espacio navideño con juegos, actuaciones y talleres. El ayuntamiento anuncia su apertura en dos franjas horarias el 20 de diciembre.",
++        "evidence": [
++          "20 12 2026",
++          "Charlie y la fábrica de chocolate",
++          "espacio navideño de juegos talleres actuaciones",
++          "Salón Cívico"
++        ],
++        "category": "ocio",
++        "image": "sport",
++        "setting": "interior",
++        "date": "2026-12-20",
++        "time": "11:00 a 14:00 y 17:00 a 20:00"
++      }
++    ]
++  },
++  "dehesas_naranjales": {
++    "name": "Diputación de Granada · Mirador de Los Naranjales",
++    "url": "https://filmgranada.com/localizacion/dehesas-de-guadix-mirador-2/",
++    "municipality": "Dehesas de Guadix",
++    "province": "Granada",
++    "manualReviewUntil": "2027-03-10",
++    "plans": [
++      {
++        "key": "mirador",
++        "title": "Mirador astroturístico de Los Naranjales",
++        "venue": "Mirador de Los Naranjales, Dehesas de Guadix",
++        "description": "Mirador con paneles para descubrir el relieve del Geoparque de Granada y aprender a orientarse con las estrellas. La ficha de la Diputación indica acceso en vehículo desde Dehesas de Guadix.",
++        "evidence": [
++          "El Mirador los Naranjales",
++          "paneles explicativos",
++          "orientarse con las estrellas",
++          "accesibilidad para todo tipo de vehículos"
++        ],
++        "category": "naturaleza",
++        "image": "forest",
++        "setting": "exterior"
++      }
++    ]
++  }
++}
+diff --git a/scripts/sources/recuperacion_madrid_sur.py b/scripts/sources/recuperacion_madrid_sur.py
+new file mode 100644
+index 0000000..1e5e366
+--- /dev/null
++++ b/scripts/sources/recuperacion_madrid_sur.py
+@@ -0,0 +1,68 @@
++"""Revalidación de planes publicados en municipios con cobertura intermitente."""
++import json
++import re
++from datetime import date
++from functools import lru_cache
++from pathlib import Path
++from urllib.error import HTTPError, URLError
++
++from .agenda_text import slug, text
++
++
++PREFIX = 'recuperacion_madrid_sur_'
++DATA = Path(__file__).with_suffix('.json')
++VERIFIED = '2026-12-10'
++NON_CONTENT = re.compile(r'<(?:script|style|template)\b[^>]*>.*?</(?:script|style|template)>', re.I | re.S)
++
++
++@lru_cache(maxsize=1)
++def source_data():
++    return json.loads(DATA.read_text(encoding='utf-8'))
++
++
++def source_entries():
++    return {
++        PREFIX + key: (entry['name'], entry['url'], 'reviewed')
++        for key, entry in source_data().items()
++    }
++
++
++def collect_source(key, fetch, today):
++    entry = source_data()[key.removeprefix(PREFIX)]
++    records = []
++    for original in entry['plans']:
++        plan = dict(original)
++        dates = plan.pop('dates', None)
++        if dates is None:
++            dates = [plan.get('date')]
++        evidence = plan.pop('evidence')
++        identifier = plan.pop('key')
++        for start in dates:
++            finish = plan.get('dateEnd') or start
++            if finish and date.fromisoformat(finish) < today:
++                continue
++            record_id = f'{key}-{identifier}-{start}' if start else f'{key}-{identifier}'
++            records.append((evidence, {
++                'id': record_id, 'source': entry['url'], 'verifiedOn': VERIFIED,
++                'municipality': entry['municipality'], 'province': entry['province'],
++                **plan,
++                'date': start, 'permanent': start is None,
++            }))
++    if not records:
++        return []
++    source = entry.get('evidenceUrl', entry['url'])
++    try:
++        markup = fetch(source)
++    except HTTPError:
++        raise
++    except (TimeoutError, URLError):
++        manual_review_until = entry.get('manualReviewUntil')
++        # La consulta con navegador puede llegar a sitios inaccesibles desde el actualizador.
++        if not manual_review_until:
++            raise
++        return [plan for _, plan in records] if VERIFIED <= today.isoformat() <= manual_review_until else []
++    content = slug(text(NON_CONTENT.sub(' ', markup)))
++    plans = [plan for evidence, plan in records if all(slug(phrase) in content for phrase in evidence)]
++    if not plans:
++        raise ValueError(f'No se puede confirmar la información publicada de {entry["name"]}')
++    return plans
+diff --git a/scripts/update_agendas.py b/scripts/update_agendas.py
+index fa7a9d1..81e59a7 100644
+--- a/scripts/update_agendas.py
++++ b/scripts/update_agendas.py
+@@ -31,6 +31,8 @@ from sources import expansion_este, expansion_norte, expansion_sur_canarias, via
+ from sources.expansion_sur_andalucia import URL as ANDALUCIA_FAMILIAS_URL
+ from sources.expansion_sur_ceuta import URL as CEUTA_REVELLIN_URL
+ from sources.expansion_sur_melilla import MUSEOS as MELILLA_MUSEOS_URL
++from sources import ocio_pueblos, recuperacion_madrid_norte, recuperacion_madrid_sur
++from sources.granada_familias import URL as GRANADA_FAMILIAS_URL
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ BUNDLED_SNAPSHOT = ROOT / 'src' / 'data' / 'official-plans.json'
+@@ -124,6 +126,7 @@ SOURCES = {
+     'canarias_icdc': ('ICDC · Gobierno de Canarias', 'https://cultura.icdcultural.org/teatro-guiniguada/programacion'),
+     'extremadura_badajoz': ('Teatro López de Ayala · Badajoz', 'https://www.teatrolopezdeayala.es/azulive-multicliente-L8/public/TLDA/shows/list'),
+     'extremadura_caceres': ('Portal de Juventud · Ayuntamiento de Cáceres', 'https://juventud.ayto-caceres.es/eventos/mes/'),
++    'granada_familias': ('Agenda familiar · Diputación de Granada', GRANADA_FAMILIAS_URL),
+     'extremadura_merida': ('Agenda · Ayuntamiento de Mérida', 'https://merida.es/agenda/'),
+     'zaragoza': ('Agenda · Ayuntamiento de Zaragoza', 'https://www.zaragoza.es/sede/servicio/cultura/evento/'),
+     'alcobendas': ('Teatro Auditorio · Ayuntamiento de Alcobendas', 'https://teatro.alcobendas.org/es/abonos/publico-familiar'),
+@@ -163,6 +166,9 @@ for entries, collect in (
+     (expansion_norte.source_entries, expansion_norte.collect_source),
+     (expansion_sur_canarias.source_entries, expansion_sur_canarias.collect_source),
+     (vias_verdes.source_entries, vias_verdes.collect_source),
++    (recuperacion_madrid_norte.source_entries, recuperacion_madrid_norte.collect_source),
++    (recuperacion_madrid_sur.source_entries, recuperacion_madrid_sur.collect_source),
++    (ocio_pueblos.source_entries, ocio_pueblos.collect_source),
+ ):
+     group = entries()
+     SOURCES.update(group)
