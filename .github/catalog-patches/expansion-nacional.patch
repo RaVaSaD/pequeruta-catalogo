@@ -1,0 +1,1684 @@
+diff --git a/scripts/sources/expansion_este.py b/scripts/sources/expansion_este.py
+new file mode 100644
+index 0000000..a8d0301
+--- /dev/null
++++ b/scripts/sources/expansion_este.py
+@@ -0,0 +1,271 @@
++"""Agendas territoriales y centros de interpretación del este peninsular y Baleares."""
++
++import json
++import re
++from concurrent.futures import ThreadPoolExecutor
++from datetime import date, datetime, timedelta
++from functools import lru_cache, partial
++from hashlib import sha256
++from pathlib import Path
++from textwrap import shorten
++from urllib.parse import quote, urlencode, urljoin, urlsplit
++
++from .agenda_text import EXCLUDED, FAMILY, classify, prices, slug, text
++
++TERUEL = 'https://comarcateruel.es/events/'
++TERUEL_API = 'https://comarcateruel.es/wp-json/tribe/events/v1/events'
++MURCIA = 'https://www.turismoregiondemurcia.es/es/w_eventos_calendario/'
++BALEARES = ('https://illesbalears.travel/es/ibiza/'
++            'centros-de-interpretacion-la-puerta-a-los-espacios-naturales-de-baleares')
++CASTILLA_LA_MANCHA = 'https://medionatural.castillalamancha.es/ventana-del-visitante/descubrir-y-caminar-senderos'
++INDEX = Path(__file__).resolve().parents[2] / 'src/data/municipalities-index.js'
++MINIMUM_AGE = re.compile(r'\b(?:mayores de|a partir de|entre|desde)\s+(\d{1,2})\s*(?:y\s+\d{1,2}\s*)?años\b', re.I)
++TERUEL_CHILDREN = re.compile(r'\b(?:de car[aá]cter familiar|niñ[oa]s|para todas las edades)\b', re.I)
++MURCIA_CARDS = re.compile(r'<article class="agenda-event-item\b[^>]*>(.*?)</article>', re.S)
++MURCIA_DATE = re.compile(r'^(\d{1,2}) (ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|OCT|NOV|DIC) (20\d{2})$', re.I)
++MONTHS = 'ENE FEB MAR ABR MAY JUN JUL AGO SEP OCT NOV DIC'.split()
++BALEARIC_CARDS = re.compile(r'<div class="propos-tit nou-background">\s*<a href="([^"]+)"[^>]*>\s*'
++                            r'<h3>(.*?)</h3>\s*<p>(.*?)</p>', re.S)
++BALEARIC_ADDRESSES = re.compile(r'<!--address-->.*?<p>DIRECCIÓN</p>\s*</div>\s*<div class="ads-rgt">'
++                                r'\s*<p>(.*?)<span>(.*?)</span>', re.S | re.I)
++BALEARIC_LOCATION = {
++    'centro-de-interpretacion-alqueria-vella-de-baix': ('Artà', 'mallorca'),
++    'centro-de-interpretacion-ca-s-amitger': ('Escorca', 'mallorca'),
++    'centro-de-interpretacion-cala-llado': ('Andratx', 'mallorca'),
++    'centro-de-interpretacion-can-bateman': ('Muro', 'mallorca'),
++    'centro-de-interpretacion-parc-etnologic-de-caimari': ('Selva', 'mallorca'),
++    'centro-de-interpretacion-rodriguez-femenias': ('Maó', 'menorca'),
++    'centro-de-interpretacion-ses-salines': ('Ses Salines', 'mallorca'),
++    'centro-de-interpretacion-son-real': ('Santa Margalida', 'mallorca'),
++}
++TEMPORARILY_CLOSED = re.compile(r'\b(?:cerrad[oa] temporalmente|temporalmente cerrad[oa]|cierre temporal|no visitable)\b', re.I)
++TRAIL_CARDS = re.compile(r'<a class="list__link trail__link" href="([^"]+)"[^>]*>(.*?)</a>', re.S)
++TRAIL_NEXT = re.compile(r'<a href="([^"]+)"[^>]*\brel="next"', re.S)
++TRAIL_PROVINCES = {'Albacete': 958, 'Ciudad Real': 1046, 'Cuenca': 1149, 'Guadalajara': 1380, 'Toledo': 1664}
++
++
++def capture(pattern, markup):
++    match = re.search(pattern, markup, re.S | re.I)
++    return text(match[1]) if match else ''
++
++
++def official(url, base):
++    parsed = urlsplit(url)
++    return parsed.scheme == 'https' and parsed.netloc == urlsplit(base).netloc
++
++
++@lru_cache(maxsize=3)
++def municipality_names(province):
++    markup = INDEX.read_text(encoding='utf-8')
++
++    def array(name):
++        value = markup.split(f'export const {name} =', 1)[1].split('\n];', 1)[0]
++        return json.loads(value.rstrip().removesuffix(',') + ']')
++
++    provinces = array('provinces')
++    return {slug(alias): name for name, region, *_ in array('rows') if provinces[region] == province
++            for alias in (name, *name.split('/'))}
++
++
++def municipality(place, province):
++    # Las pedanías se publican con el municipio oficial entre paréntesis.
++    place = re.sub(r'^(.+)\s+\((el|la|los|las)\)$', r'\2 \1', place, flags=re.I)
++    parent = re.search(r'\(([^()]*)\)\s*$', place)
++    names = municipality_names(province)
++    return names.get(slug(place)) or (names.get(slug(parent[1])) if parent else None)
++
++
++def output(identifier, title, town, province, source, venue, category, image, summary, **more):
++    return {'id': f'expansion-este-{identifier}', 'title': title, 'municipality': town, 'province': province,
++            'source': source, 'venue': venue, 'category': category, 'image': image,
++            'description': shorten(summary, width=260, placeholder='…'), **more}
++
++
++def collect_teruel(fetch, today):
++    plans = []
++    for page in range(1, 7):
++        url = TERUEL_API + '?' + urlencode({'start_date': today.isoformat(),
++                                            'end_date': (today + timedelta(days=90)).isoformat(),
++                                            'per_page': 30, 'page': page})
++        response = json.loads(fetch(url))
++        for event in response['events']:
++            title = text(event['title'])
++            description = text(event.get('description')).lstrip('@ ')
++            source = event['url']
++            if not official(source, TERUEL) or EXCLUDED.search(f'{title} {description}'):
++                continue
++            if not (FAMILY.search(f'{title} {description}') or TERUEL_CHILDREN.search(description)):
++                continue
++            age = MINIMUM_AGE.search(description)
++            age_min = int(age[1]) if age else None
++            if age_min is not None and age_min >= 16:
++                continue
++            start = datetime.fromisoformat(event['start_date'])
++            end = datetime.fromisoformat(event['end_date'])
++            if end.date() < today or end < start:
++                continue
++            venue = event.get('venue')
++            label = venue.get('city', '') if isinstance(venue, dict) else ''
++            if not label and ' en ' in title:
++                label = title.rsplit(' en ', 1)[-1]
++            # Castralvo es una pedanía indicada con nombre propio en la agenda.
++            town = municipality('Teruel' if slug(label) == 'castralvo' else label, 'Teruel')
++            if not town:
++                continue
++            location = venue.get('venue') if isinstance(venue, dict) else None
++            location = location or capture(r'\bLugar:\s*(.*?)(?:Información de interés|Inscripción:|$)', description)
++            category, image = classify(title)
++            plans.append(output(
++                f'teruel-{event["id"]}', title, town, 'Teruel', source, location or label.title(), category,
++                image, description, date=start.date().isoformat(),
++                dateEnd=end.date().isoformat() if end.date() != start.date() else None,
++                time=None if event.get('all_day') else start.strftime('%H:%M'), ageMin=age_min,
++                price=0 if re.search(r'\b(?:actividad es gratuita|inscripción: gratuita)\b', description, re.I)
++                else prices(event.get('cost')),
++            ))
++        if page >= response['total_pages']:
++            return plans
++    raise ValueError('La agenda de la Comarca Comunidad de Teruel supera el límite de páginas')
++
++
++def collect_murcia(fetch, today):
++    cards = MURCIA_CARDS.findall(fetch(MURCIA))
++    if not cards:
++        raise ValueError('No se pudo leer el calendario regional de Murcia')
++    candidates = {}
++    for card in cards:
++        tags = capture(r'<p class="agenda-tag">(.*?)</p>', card)
++        if 'ninos' not in slug(tags).split('-'):
++            continue
++        title = capture(r'<h4\b[^>]*>(.*?)</h4>', card)
++        town = municipality(capture(r'<p class="small text-muted mb-2">(.*?)</p>', card), 'Murcia')
++        detail = re.search(r'href="(/es/evento/[^\r\n]*?-M(\d+)/)"[^\r\n]*?class="agenda-event-link\b', card, re.I)
++        if detail and title and town:
++            candidates[detail[2]] = (title, town, quote(detail[1], safe="/,!-'"), tags)
++
++    def detail_plan(item):
++        identifier, (title, town, path, tags) = item
++        source = urljoin(MURCIA, path)
++        markup = fetch(source)
++        stamp = capture(r'<h5 class="fw-semibold text-dark mb-2">\s*([0-9][^<>]*)</h5>', markup)
++        match = MURCIA_DATE.fullmatch(stamp)
++        # Los rangos del portal también agrupan pases en días sueltos.
++        if not match:
++            return None
++        day = date(int(match[3]), MONTHS.index(match[2].upper()) + 1, int(match[1]))
++        if not today <= day <= today + timedelta(days=90):
++            return None
++        summary = capture(r'>Información</h5>(.*?)(?:<h5\b|</section>)', markup)
++        if EXCLUDED.search(f'{title} {summary}'):
++            return None
++        venue = capture(r'<div class="my-4">\s*<p class="text-muted">\s*<strong>(.*?)</strong>', markup)
++        times = capture(r'>Horario:</h5>\s*<ul\b[^>]*>(.*?)</ul>', markup)
++        note = capture(r'>Precio:</h5>\s*<ul\b[^>]*>(.*?)</ul>', markup)
++        category, image = classify(title)
++        if 'naturaleza' in slug(tags):
++            category, image = 'naturaleza', 'forest'
++        return output(f'murcia-{identifier}', title, town, 'Murcia', source, venue or town, category, image,
++                      summary, date=day.isoformat(), time=times or None, price=prices(note), priceNote=note or None)
++
++    with ThreadPoolExecutor(max_workers=5) as executor:
++        return [plan for plan in executor.map(detail_plan, candidates.items()) if plan]
++
++
++def collect_baleares(fetch, today):
++    cards = BALEARIC_CARDS.findall(fetch(BALEARES))
++    if not cards:
++        raise ValueError('No se pudo leer el directorio balear de centros de interpretación')
++
++    def visit(card):
++        url, label, summary = card
++        identifier = urlsplit(url).path.rsplit('/', 1)[-1]
++        if identifier not in BALEARIC_LOCATION or not official(url, BALEARES):
++            return None
++        town, island = BALEARIC_LOCATION[identifier]
++        source = f'https://illesbalears.travel/es/{island}/{identifier}'
++        markup = fetch(source)
++        place = BALEARIC_ADDRESSES.search(markup)
++        if not place or TEMPORARILY_CLOSED.search(text(markup)):
++            return None
++        street = re.sub(r',\s*$', '', text(place[1]))
++        return output(
++            f'baleares-{identifier}', text(label), town, 'Illes Balears', source,
++            ' · '.join(filter(None, (street, town))), 'naturaleza', 'forest',
++            f'{text(summary)}. Consulta el acceso y el horario antes de la visita.',
++            date=None, permanent=True,
++        )
++
++    with ThreadPoolExecutor(max_workers=4) as executor:
++        return [plan for plan in executor.map(visit, cards) if plan]
++
++
++def trail_url(province):
++    return CASTILLA_LA_MANCHA + '?' + urlencode({'degree_difficulty_value': 'B',
++                                               'term_node_tid_depth': TRAIL_PROVINCES[province]})
++
++
++def collect_trails(province, fetch, today):
++    url = trail_url(province)
++    plans = {}
++    visited = set()
++    for _ in range(7):
++        if url in visited:
++            raise ValueError(f'Paginación repetida en los senderos de {province}')
++        visited.add(url)
++        markup = fetch(url)
++        cards = TRAIL_CARDS.findall(markup)
++        if not cards and 'view-empty' not in markup:
++            raise ValueError(f'No se pudo leer el directorio de senderos de {province}')
++        for path, card in cards:
++            source = urljoin(CASTILLA_LA_MANCHA, path)
++            title = capture(r'<h3 class="list__title trail__title">(.*?)</h3>', card)
++            if (not title or not official(source, CASTILLA_LA_MANCHA) or EXCLUDED.search(title)
++                    or TEMPORARILY_CLOSED.search(title)):
++                continue
++            walk = re.search(r'field--name-locomotion-type[^>]*>\s*<div class="field__item">\s*A pie\s*</div>', card)
++            length = capture(r'field--name-distance[^>]*>\s*<div class="field__label">.*?</div>'
++                             r'\s*<div class="field__item">(.*?)</div>', card)
++            if not walk or not re.fullmatch(r'\d+(?:[.,]\d+)?', length) or not 0 < float(length.replace(',', '.')) <= 6:
++                continue
++            places = re.search(r'field--name-town[^>]*>((?:\s*<div class="field__item">[^<]+</div>)+)', card)
++            if not places:
++                continue
++            names = {municipality(text(value), province) for value in re.findall(r'field__item">(.*?)</div>', places[1])}
++            if len(names) != 1 or None in names:
++                # Sin punto de partida único, no asociar la ruta a un municipio por conjetura.
++                continue
++            town = names.pop()
++            park = capture(r'field--name-protected-area[^>]*>(.*?)</div>', card)
++            identifier = sha256(path.encode()).hexdigest()[:16]
++            record_key = (town, slug(title))
++            plans.setdefault(record_key, output(
++                f'sendero-{identifier}', title, town, province, source, park or town, 'naturaleza', 'forest',
++                f'Sendero a pie de dificultad baja. La ficha oficial indica {length.replace(".", ",")} km. '
++                'Consulta el mapa, el punto de partida, el trayecto de vuelta y el estado del camino antes de salir.',
++                date=None, permanent=True, setting='exterior',
++            ))
++        next_page = TRAIL_NEXT.search(markup)
++        if not next_page:
++            return list(plans.values())
++        url = urljoin(url, text(next_page[1]))
++        if not official(url, CASTILLA_LA_MANCHA):
++            raise ValueError(f'Enlace de paginación ajeno al directorio de senderos de {province}')
++    raise ValueError(f'El directorio de senderos de {province} supera el límite de páginas')
++
++
++SOURCES = {
++    'expansion_este_teruel': ('Comarca Comunidad de Teruel · Agenda', TERUEL, collect_teruel),
++    'expansion_este_murcia': ('Instituto de Turismo de la Región de Murcia · Agenda infantil', MURCIA, collect_murcia),
++    'expansion_este_baleares': ('Illes Balears · Centros de interpretación de la naturaleza', BALEARES, collect_baleares),
++    **{f'expansion_este_senderos_{slug(province).replace("-", "_")}':
++       (f'Castilla-La Mancha · Senderos de baja dificultad en {province}', trail_url(province),
++        partial(collect_trails, province)) for province in TRAIL_PROVINCES},
++}
++
++
++def source_entries():
++    return {key: (name, url) for key, (name, url, _) in SOURCES.items()}
++
++
++def collect_source(key, fetch, today):
++    return SOURCES[key][2](fetch, today)
+diff --git a/scripts/sources/expansion_norte.py b/scripts/sources/expansion_norte.py
+new file mode 100644
+index 0000000..876568f
+--- /dev/null
++++ b/scripts/sources/expansion_norte.py
+@@ -0,0 +1,340 @@
++"""Agendas públicas y visitas familiares de los municipios del norte y oeste."""
++import json
++import re
++from datetime import date, timedelta
++from functools import lru_cache
++from pathlib import Path
++from urllib.parse import urlencode, urlsplit
++
++from .agenda_text import EXCLUDED, FAMILY, classify, prices, slug, text
++
++
++PREFIX = 'expansion_norte_'
++DATA = Path(__file__).with_name('expansion_norte_visitas.json')
++CACERES = 'https://eventos.dip-caceres.es'
++CACERES_API = CACERES + '/wp-json/tribe/events/v1/events'
++REDE = 'https://redecultural.gal/'
++REDE_SEARCH = REDE + 'wp-admin/admin-ajax.php'
++CALAHORRA = 'https://bibliotecas.larioja.org/calahorra'
++MONTHS = dict(zip(
++    'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split(),
++    range(1, 13),
++))
++GALICIAN_MONTHS = dict(zip(
++    'xaneiro febreiro marzo abril maio xuño xullo agosto setembro outubro novembro decembro'.split(),
++    range(1, 13),
++))
++PUBLIC_FAMILY = re.compile(
++    r'\b(?:niñ[oa]s|peques|pequeñ[oa]s|familias|familiar(?:es)?|pequescena|'
++    r'(?:todo|todos los) p[uú]blicos|globoflexia|cuentos? m[aá]gic[oa]s? de navidad|'
++    r'(?:entrega de cartas al |visita del )?paje real|'
++    r'(?:visita|llegada|encuentro|recepci[oó]n) (?:de |del |con )pap[aá] noel|'
++    r'bel[eé]n viviente|cabalgata|pista de hielo|circhristmas|espect[aá]culo de magia)\b',
++    re.I,
++)
++ADULT_OR_ADMIN = re.compile(
++    r'\b(?:solo para adultos|dirigid[oa] a (?:p[uú]blico )?adulto|'
++    r'taller para adultos|(?:solo|exclusivamente) para (?:centros )?escolares|'
++    r'actividad no presencial|env[ií]o de v[ií]deos|'
++    r'excursi[oó]n a puy du fou)\b',
++    re.I,
++)
++ADMIN_TITLE = re.compile(r'\b(?:concurso (?:de lecturas|de fachadas)|entrega de premios)\b', re.I)
++ITEMS = re.compile(r'<li\b[^>]*>(.*?)(?=</li>|<li\b)', re.I | re.S)
++SUBLIST = re.compile(r'<(?:ul|ol)\b', re.I)
++MONTH_DAY = re.compile(
++    r'^(?:(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\s+)?'
++    r'(\d{1,2})\s+de\s+(' + '|'.join(MONTHS) + r')\b'
++    r'(?:\s+de\s+(20\d\d))?\s*(.*?)$',
++    re.I,
++)
++CLOCK = re.compile(r'\b([01]?\d|2[0-3])[:.]([0-5]\d)\b')
++PROGRAM_SPLIT = re.compile(r'\s*[—–:]\s+')
++NON_CONTENT = re.compile(r'<(?:script|style|template)\b[^>]*>.*?</(?:script|style|template)>', re.I | re.S)
++REDE_CARD = re.compile(r'<div\b[^>]+class=["\']em-event em-item\b', re.I)
++REDE_LINK = re.compile(
++    r'<a\b[^>]+\bhref=["\']?(https://redecultural\.gal/events/[a-z0-9-]+/?)'
++    r'["\']?[^>]*>(.*?)</a>', re.I | re.S,
++)
++REDE_DATE = re.compile(r'(\d{1,2}) de ([a-zñ]+) de (20\d\d)', re.I)
++REDE_NEXT = re.compile(r'class=["\']next page-numbers["\']', re.I)
++SCHOOL = re.compile(r'\b(?:ceip|ceee?|cpi|cra|ies|colexio|colegio|escola infantil|instituto)\b', re.I)
++CALAHORRA_EVENT = re.compile(r'<div\b[^>]*itemtype=["\']https?://schema\.org/Event["\']', re.I)
++CALAHORRA_META = re.compile(
++    r'<meta\s+itemprop=["\'](name|startDate|endDate|eventStatus|url)["\']\s+content=(["\'])(.*?)\2',
++    re.I | re.S,
++)
++
++
++@lru_cache(maxsize=1)
++def source_data():
++    return json.loads(DATA.read_text(encoding='utf-8'))
++
++
++def source_entries():
++    return {
++        PREFIX + 'caceres_agenda': ('Eventos · Diputación de Cáceres', CACERES + '/cultura-viva/'),
++        PREFIX + 'rede_coruna': ('Rede Cultural · Deputación da Coruña', REDE),
++        PREFIX + 'calahorra_biblioteca': ('Biblioteca Municipal de Calahorra · Agenda', CALAHORRA),
++        **{
++            PREFIX + key: (entry['name'], entry['url'])
++            for key, entry in source_data().items()
++        },
++    }
++
++
++def _is_family(value):
++    return (FAMILY.search(value) or PUBLIC_FAMILY.search(value)) and not (
++        EXCLUDED.search(value) or ADULT_OR_ADMIN.search(value)
++    )
++
++
++def _day(value):
++    try:
++        return date.fromisoformat(value[:10])
++    except (TypeError, ValueError):
++        return None
++
++
++def _month_day(month, number, year, start, end):
++    for candidate in range(start.year, end.year + 1):
++        if year and int(year) != candidate:
++            continue
++        try:
++            day = date(candidate, MONTHS[month.casefold()], int(number))
++        except ValueError:
++            continue
++        if start <= day <= end:
++            return day
++    return None
++
++
++def _clock(value):
++    match = CLOCK.search(value)
++    return f'{int(match[1]):02}:{match[2]}' if match else ''
++
++
++def _program_sessions(markup, start, end, today):
++    for raw in ITEMS.findall(markup):
++        line = text(SUBLIST.split(raw, maxsplit=1)[0])
++        dated = MONTH_DAY.match(line)
++        if not dated:
++            continue
++        day = _month_day(dated[2], dated[1], dated[3], start, end)
++        if not day or day < today:
++            continue
++        time_and_subject = PROGRAM_SPLIT.split(dated[4], maxsplit=1)
++        if len(time_and_subject) != 2:
++            continue
++        time, subject = time_and_subject
++        if not _is_family(subject) or ADMIN_TITLE.search(subject):
++            continue
++        title = re.split(r'\.\s+|:\s+', subject, maxsplit=1)[0].rstrip(' .:')
++        if title:
++            yield title, day, _clock(time), subject
++
++
++def _event_plan(identifier, title, source, town, province, venue, start, end, time, details):
++    category, image = classify(title)
++    if re.search(r'\b(?:bel[eé]n viviente|cabalgata|visita de pap[aá] noel|'
++                 r'paje real|mercadillo navideño|hinchables|convivencia infantil)\b', title, re.I):
++        category, image = 'ocio', 'theater'
++    if re.search(r'\bpista de hielo\b', title, re.I):
++        category, image = 'deporte', 'sport'
++    return {
++        'id': identifier, 'title': title, 'source': source, 'municipality': town,
++        'province': province, 'date': start.isoformat(), 'dateEnd': end.isoformat(),
++        'time': time, 'venue': venue, 'category': category, 'image': image,
++        'description': details,
++    }
++
++
++def _caceres_town(venue):
++    town = text(venue.get('city'))
++    label = text(venue.get('venue'))
++    if slug(label) == 'el-batan':
++        return 'Guijo de Galisteo', 'Cáceres', label
++    province = text(venue.get('province') or venue.get('stateprovince'))
++    if town == 'San Vicente de Alcántara':
++        province = 'Badajoz'
++    return town or label, province or 'Cáceres', label
++
++
++def _caceres_events(fetch, start, end):
++    page = 1
++    while page <= 20:
++        query = urlencode({
++            'start_date': start.isoformat(), 'end_date': end.isoformat(),
++            'per_page': 50, 'page': page,
++        })
++        payload = json.loads(fetch(f'{CACERES_API}?{query}'))
++        if not isinstance(payload.get('events'), list) or type(payload.get('total_pages')) is not int:
++            raise ValueError('Cambió el formato de la agenda provincial de Cáceres')
++        yield from payload['events']
++        if page >= payload['total_pages']:
++            return
++        page += 1
++    raise ValueError('La paginación de la agenda provincial de Cáceres no termina')
++
++
++def collect_caceres(fetch, today):
++    plans = {}
++    end = today + timedelta(days=120)
++    for event in _caceres_events(fetch, today - timedelta(days=45), end):
++        start, finish = _day(event.get('start_date')), _day(event.get('end_date'))
++        source = urlsplit(event.get('url') or '')
++        identifier, title = event.get('id'), text(event.get('title'))
++        if not (start and finish and start <= finish and today <= finish and start <= end and title
++                and type(identifier) is int and source.scheme == 'https'
++                and source.hostname == urlsplit(CACERES).hostname):
++            continue
++        venue = event.get('venue')
++        if not isinstance(venue, dict):
++            continue
++        town, province, place = _caceres_town(venue)
++        if not town or province not in {'Cáceres', 'Badajoz'} or ADMIN_TITLE.search(title):
++            continue
++        markup = event.get('description') or ''
++        description = text(markup)
++        plan_id = f'{PREFIX}caceres-{identifier}'
++        if finish > start:
++            for subject, day, time, detail in _program_sessions(markup, start, finish, today):
++                key = f'{plan_id}-{day.isoformat()}-{slug(subject)[:48]}'
++                plans[key] = _event_plan(key, subject, source.geturl(), town, province,
++                                         place, day, day, time, detail)
++            continue
++        if not _is_family(f'{title} {description}'):
++            continue
++        time = '' if event.get('all_day') else _clock(event.get('start_date', ''))
++        plan = _event_plan(plan_id, title, source.geturl(), town, province,
++                           place, start, finish, time, description)
++        price = text(event.get('cost'))
++        plan.update(price=prices(price), priceNote=price)
++        plans[plan_id] = plan
++    return list(plans.values())
++
++
++def _rede_value(card, field):
++    match = re.search(r'<div\b[^>]*class=["\'][^"\']*\bem-event-' + field
++                      + r'\b[^"\']*["\'][^>]*>(.*?)</div>', card, re.I | re.S)
++    return text(match[1]) if match else ''
++
++
++def _rede_genre(genre):
++    # La ficha conserva el género publicado y añade su equivalente para el buscador.
++    labels = {
++        'monicreques': 'teatro de títeres',
++        'maxia': 'espectáculo de magia',
++        'contacontos': 'cuentacuentos',
++        'narracion-oral': 'narración oral',
++        'debuxos-animados': 'cine de animación',
++        'teatro-musical': 'teatro musical',
++        'circo': 'circo',
++    }
++    key = slug(genre)
++    return next((label for token, label in labels.items() if token in key), '')
++
++
++def collect_rede(fetch, today):
++    plans, seen = {}, set()
++    end = today + timedelta(days=120)
++    for page in range(1, 41):
++        query = urlencode({
++            'action': 'search_events', 'public_type': 'INFANTIL',
++            'scope': f'{today.isoformat()},{end.isoformat()}', 'view': 'list', 'pno': page,
++        })
++        markup = fetch(f'{REDE_SEARCH}?{query}')
++        cards = REDE_CARD.split(markup)[1:]
++        if not cards:
++            if 'Non hai eventos para mostrar' in markup:
++                return list(plans.values())
++            raise ValueError('Cambió el formato de la Rede Cultural da Coruña')
++        batch = set()
++        for card in cards:
++            headline = REDE_LINK.search(card)
++            dated = REDE_DATE.fullmatch(_rede_value(card, 'date'))
++            if not (headline and dated):
++                continue
++            source, title = headline[1], text(headline[2])
++            batch.add(source)
++            town, venue = _rede_value(card, 'location_town'), _rede_value(card, 'location')
++            town, article = (re.split(r'_\|_|,', town, maxsplit=1) + [''])[:2]
++            town = ' '.join(filter(None, (article.strip(), town.strip()))).title()
++            month = GALICIAN_MONTHS.get(dated[2].casefold())
++            if not (month and town and venue and title) or SCHOOL.search(venue) or EXCLUDED.search(title):
++                continue
++            try:
++                day = date(int(dated[3]), month, int(dated[1]))
++            except ValueError:
++                continue
++            if not today <= day <= end:
++                continue
++            time = _clock(_rede_value(card, 'time'))
++            genre = _rede_value(card, 'group-name')
++            activity = _rede_genre(genre)
++            identifier = f'{PREFIX}coruna-{urlsplit(source).path.strip("/").split("/")[-1]}'
++            description = '. '.join(filter(None, (activity.capitalize(), genre)))
++            plans[identifier] = _event_plan(identifier, title, source, town, 'A Coruña', venue,
++                                            day, day, time, description)
++        if not batch or batch <= seen:
++            raise ValueError('La paginación de la Rede Cultural no avanzó')
++        seen.update(batch)
++        if not REDE_NEXT.search(markup):
++            return list(plans.values())
++    raise ValueError('La paginación de la Rede Cultural no termina')
++
++
++def collect_calahorra(fetch, today):
++    markup = fetch(CALAHORRA)
++    cards = CALAHORRA_EVENT.split(markup)[1:]
++    if not cards and 'mod-dpcalendar-upcoming-panel' not in markup:
++        raise ValueError('Cambió el formato de la agenda de la biblioteca de Calahorra')
++    plans = []
++    for card in cards:
++        fields = {}
++        for field, _, value in CALAHORRA_META.findall(card):
++            fields.setdefault(field.casefold(), text(value))
++        title, source = fields.get('name', ''), fields.get('url', '')
++        start, end = _day(fields.get('startdate')), _day(fields.get('enddate'))
++        if not (start and end and today <= end and start <= end and _is_family(title)
++                and fields.get('eventstatus', '').endswith('/EventScheduled')
++                and source.startswith(CALAHORRA + '/actividades/')):
++            continue
++        suffix = urlsplit(source).path.rstrip('/').rsplit('/', 1)[-1]
++        identifier = f'{PREFIX}calahorra-{suffix[:74]}-{start.isoformat()}'
++        plan = _event_plan(identifier, title, source, 'Calahorra', 'La Rioja',
++                           'Biblioteca Municipal Pedro Gutiérrez', start, end,
++                           _clock(fields['startdate'][11:16]), '')
++        plan['setting'] = 'interior'
++        plans.append(plan)
++    return plans
++
++
++def collect_visits(entry, fetch):
++    source = entry['url']
++    content = slug(text(NON_CONTENT.sub(' ', fetch(source))))
++    plans = []
++    for original in entry['plans']:
++        plan = dict(original)
++        key = plan.pop('key')
++        evidence = plan.pop('evidence')
++        if all(slug(phrase) in content for phrase in evidence):
++            plans.append({
++                'id': f'{PREFIX}{key}', 'source': source, 'permanent': True, 'date': None,
++                **plan,
++            })
++    if not plans:
++        raise ValueError(f'No se pudo confirmar la oferta familiar de {entry["name"]}')
++    return plans
++
++
++def collect_source(key, fetch, today):
++    agendas = {
++        'caceres_agenda': collect_caceres,
++        'rede_coruna': collect_rede,
++        'calahorra_biblioteca': collect_calahorra,
++    }
++    collector = agendas.get(key.removeprefix(PREFIX))
++    if collector:
++        return collector(fetch, today)
++    return collect_visits(source_data()[key.removeprefix(PREFIX)], fetch)
+diff --git a/scripts/sources/expansion_norte_visitas.json b/scripts/sources/expansion_norte_visitas.json
+new file mode 100644
+index 0000000..e23cd13
+--- /dev/null
++++ b/scripts/sources/expansion_norte_visitas.json
+@@ -0,0 +1,366 @@
++{
++  "allariz_turismo": {
++    "name": "Concello de Allariz · Visita Allariz",
++    "url": "https://www.allariz.gal/turismo/visita-allariz/",
++    "plans": [
++      {
++        "key": "galicia-orexo",
++        "title": "Ecoespazo O Rexo",
++        "municipality": "Allariz",
++        "province": "Ourense",
++        "venue": "Requeixo de Valverde",
++        "description": "Paseo por el ecoespacio donde se unen naturaleza, arte y tradición rural. Pregunta por las visitas guiadas si os interesa conocer el proyecto de cerca.",
++        "evidence": [
++          "O Rexo",
++          "Ecoespazo"
++        ],
++        "category": "naturaleza",
++        "image": "forest",
++        "setting": "exterior",
++        "lat": 42.19723,
++        "lon": -7.76009
++      }
++    ]
++  },
++  "navarra_naturaleza": {
++    "name": "Gobierno de Navarra · Centros de Interpretación de la Naturaleza",
++    "url": "https://www.navarra.es/es/web/cin-navarra/inicio",
++    "plans": [
++      {
++        "key": "navarra-roncal",
++        "title": "Centro de Interpretación de la Naturaleza de Roncal",
++        "municipality": "Roncal/Erronkari",
++        "province": "Navarra",
++        "venue": "Calle Julián Gayarre, s/n",
++        "description": "Visita para conocer el paisaje y la fauna del valle pirenaico de Roncal. Consulta los horarios y si hay visitas guiadas en la web del centro.",
++        "evidence": [
++          "Roncal Erronkari centro de interpretación de la naturaleza",
++          "Julian Gayarre"
++        ],
++        "category": "naturaleza",
++        "image": "forest",
++        "setting": "interior"
++      },
++      {
++        "key": "navarra-ochagavia",
++        "title": "Centro de Interpretación de la Naturaleza de Ochagavía",
++        "municipality": "Ochagavía/Otsagabia",
++        "province": "Navarra",
++        "venue": "Centro de Interpretación de la Naturaleza de Ochagavía",
++        "description": "Centro para aprender sobre el valle de Salazar y el bosque de Irati. La red de Navarra ofrece información para todas las edades.",
++        "evidence": [
++          "Ochagavía Otsagabia centro de interpretación de la naturaleza"
++        ],
++        "category": "naturaleza",
++        "image": "forest",
++        "setting": "interior"
++      },
++      {
++        "key": "navarra-lumbier",
++        "title": "Centro de Interpretación de las Foces",
++        "municipality": "Lumbier",
++        "province": "Navarra",
++        "venue": "Centro de Interpretación de las Foces, Lumbier",
++        "description": "Descubrid cómo se forman las foces y qué aves y otros animales viven en ellas. Consultad horarios si pensáis combinarlo con un paseo.",
++        "evidence": [
++          "Lumbier Irunberri centro de interpretación de las foces"
++        ],
++        "category": "naturaleza",
++        "image": "forest",
++        "setting": "interior"
++      },
++      {
++        "key": "navarra-pitillas",
++        "title": "Observatorio de aves de la Laguna de Pitillas",
++        "municipality": "Pitillas",
++        "province": "Navarra",
++        "venue": "Observatorio de aves · Laguna de Pitillas",
++        "description": "Mirad desde el observatorio qué aves visitan este humedal. Consultad la apertura y las indicaciones del entorno protegido antes de salir.",
++        "evidence": [
++          "Laguna de Pitillas observatorio de aves"
++        ],
++        "category": "naturaleza",
++        "image": "forest"
++      },
++      {
++        "key": "navarra-canas",
++        "title": "Observatorio de aves del embalse de Las Cañas",
++        "municipality": "Viana",
++        "province": "Navarra",
++        "venue": "Observatorio de aves · Embalse de Las Cañas",
++        "description": "Humedal junto al Camino de Santiago para acercarse a las aves sin molestarlas. Comprueba en la red oficial la apertura del observatorio.",
++        "evidence": [
++          "Embalse de las Cañas observatorio de aves",
++          "Viana"
++        ],
++        "category": "naturaleza",
++        "image": "forest"
++      },
++      {
++        "key": "navarra-bertiz",
++        "title": "Parque Natural del Señorío de Bertiz",
++        "municipality": "Bertizarana",
++        "province": "Navarra",
++        "venue": "Acceso al parque · Oieregi",
++        "description": "Punto de partida para descubrir el patrimonio natural de Bertiz. La red oficial explica cómo preparar la visita y las opciones de interpretación.",
++        "evidence": [
++          "Señorío de Bertiz parque natural",
++          "Oieregi"
++        ],
++        "category": "naturaleza",
++        "image": "forest",
++        "setting": "exterior"
++      }
++    ]
++  },
++  "cantabria_soplao": {
++    "name": "Cueva El Soplao · Información de visita",
++    "url": "https://www.elsoplao.es/es/informacion-visita/informacion",
++    "plans": [
++      {
++        "key": "cantabria-el-soplao",
++        "title": "Visita turística a la cueva El Soplao",
++        "municipality": "Rionansa",
++        "province": "Cantabria",
++        "venue": "Acceso a la cueva El Soplao",
++        "description": "Visita turística para observar estalactitas y otras formaciones de la cueva. Consulta tarifas, horarios y disponibilidad en la web oficial.",
++        "evidence": [
++          "visita turística",
++          "El Soplao"
++        ],
++        "category": "cultura",
++        "image": "museum",
++        "setting": "interior"
++      }
++    ]
++  },
++  "cantabria_donas": {
++    "name": "Turismo de Potes · Casa de las Doñas",
++    "url": "https://ayuntamientodepotes.es/cultura-en-potes/casa-de-las-donas/",
++    "plans": [
++      {
++        "key": "cantabria-enterrias",
++        "title": "Casa-museo de las Doñas",
++        "municipality": "Vega de Liébana",
++        "province": "Cantabria",
++        "venue": "Enterrías · Casa de las Doñas",
++        "description": "Casa histórica para descubrir cómo se vivía en el valle de Liébana a través del mobiliario y objetos cotidianos. Comprueba los horarios y cómo reservar antes de ir.",
++        "evidence": [
++          "casa de las doñas",
++          "Enterrías",
++          "abierta al público"
++        ],
++        "category": "cultura",
++        "image": "museum",
++        "setting": "interior"
++      }
++    ]
++  },
++  "euskadi_izki": {
++    "name": "Gobierno Vasco · Centro de Interpretación de Izki",
++    "url": "https://www.euskadi.eus/gobierno-vasco/-/es/museos/centro-de-interpretacion-del-parque-natural-de-izki/",
++    "plans": [
++      {
++        "key": "euskadi-korres",
++        "title": "Centro de Interpretación del Parque Natural de Izki",
++        "municipality": "Arraia-Maeztu",
++        "province": "Araba/Álava",
++        "venue": "Parketxe de Izki · Korres",
++        "description": "La exposición del centro recorre los bosques, humedales y roquedos de Izki y presenta los animales que los habitan. Consulta los horarios antes de ir.",
++        "evidence": [
++          "Arraia Maeztu",
++          "Korres",
++          "exposición permanente"
++        ],
++        "category": "naturaleza",
++        "image": "forest",
++        "setting": "interior"
++      }
++    ]
++  },
++  "euskadi_birding": {
++    "name": "Turismo de Álava · Centros y puntos de observación de aves",
++    "url": "https://alavaturismo.eus/es/birding",
++    "plans": [
++      {
++        "key": "euskadi-lalastra",
++        "title": "Casa del Parque de Valderejo",
++        "municipality": "Valdegovía/Gaubea",
++        "province": "Araba/Álava",
++        "venue": "Lalastra · Casa del Parque",
++        "description": "La Casa del Parque de Lalastra ofrece información para preparar un paseo por Valderejo y buscar sus aves. Comprueba la apertura y el estado de los caminos.",
++        "evidence": [
++          "Valderejo",
++          "Lalastra",
++          "observación"
++        ],
++        "category": "naturaleza",
++        "image": "forest"
++      },
++      {
++        "key": "euskadi-laguardia",
++        "title": "Observación de aves en las Lagunas de Laguardia",
++        "municipality": "Laguardia",
++        "province": "Araba/Álava",
++        "venue": "Lagunas de Laguardia",
++        "description": "Senderos y puntos desde los que observar las aves de estos humedales. Consulta las indicaciones de la Diputación y evita acercarte a las zonas de nidificación.",
++        "evidence": [
++          "Lagunas de Laguardia",
++          "observación"
++        ],
++        "category": "naturaleza",
++        "image": "forest",
++        "setting": "exterior"
++      }
++    ]
++  },
++  "rioja_cornago": {
++    "name": "La Rioja Turismo · Huellas de dinosaurios de Cornago",
++    "url": "https://lariojaturismo.com/lugar-de-interes/yacimientos-de-icnitas-de-cornago---los-cayos/7c2fe189-5074-4ffb-8d9d-72f5d9fbca83",
++    "plans": [
++      {
++        "key": "rioja-cornago",
++        "title": "Huellas de dinosaurio en Los Cayos",
++        "municipality": "Cornago",
++        "province": "La Rioja",
++        "venue": "Yacimientos de Los Cayos",
++        "description": "Los afloramientos conservan huellas de dinosaurios de distintas tallas. Consultad el acceso y seguid las indicaciones del yacimiento para evitar pisarlas.",
++        "evidence": [
++          "Los Cayos",
++          "Cornago",
++          "huellas"
++        ],
++        "category": "cultura",
++        "image": "museum",
++        "setting": "exterior"
++      }
++    ]
++  },
++  "rioja_munilla": {
++    "name": "La Rioja Turismo · Huellas de dinosaurios de Munilla",
++    "url": "https://lariojaturismo.com/lugar-de-interes/yacimientos-de-icnitas-de-munilla/2fc1dbdd-aeaf-48d8-acdd-58decc60aa9a",
++    "plans": [
++      {
++        "key": "rioja-munilla",
++        "title": "Huellas de dinosaurio en Munilla",
++        "municipality": "Munilla",
++        "province": "La Rioja",
++        "venue": "Yacimientos de Munilla · Peñaportillo y San Vicente",
++        "description": "Las marcas de un iguanodonte y otros rastros permiten imaginar cómo se movían los dinosaurios. Elegid el yacimiento según distancia y acceso en la ficha.",
++        "evidence": [
++          "Munilla",
++          "Peñaportillo",
++          "iguanadón"
++        ],
++        "category": "cultura",
++        "image": "museum",
++        "setting": "exterior"
++      }
++    ]
++  },
++  "castilla_fuentona": {
++    "name": "Fundación Patrimonio Natural de Castilla y León · La Fuentona",
++    "url": "https://patrimonionatural.org/espacios-naturales/monumento-natural/monumento-natural-la-fuentona",
++    "plans": [
++      {
++        "key": "castilla-muriel-fuentona",
++        "title": "Paseo al nacimiento de La Fuentona",
++        "municipality": "Muriel de la Fuente",
++        "province": "Soria",
++        "venue": "Casa del Parque · Muriel de la Fuente",
++        "description": "Un paseo hacia el nacimiento del río Abión. La Fundación recomienda pasar antes por la Casa del Parque para conocer las rutas adecuadas y su estado.",
++        "evidence": [
++          "Muriel de la Fuente",
++          "Casa del Parque",
++          "Monumento Natural de La Fuentona"
++        ],
++        "category": "naturaleza",
++        "image": "forest",
++        "setting": "exterior"
++      }
++    ]
++  },
++  "castilla_villafafila": {
++    "name": "Lagunas de Villafáfila · Casa del Parque",
++    "url": "https://lagunasdevillafafila.es/centro-de-interpretacion-de-las-lagunas/visitar-y-contactar/",
++    "plans": [
++      {
++        "key": "castilla-villafafila",
++        "title": "Casa del Parque y observación de aves en Villafáfila",
++        "municipality": "Villafáfila",
++        "province": "Zamora",
++        "venue": "Carretera de Villalpando, km 1,5",
++        "description": "La visita combina una presentación sobre la reserva con un recorrido por el Parque de Fauna. Consulta la apertura y las tarifas de adultos y niños.",
++        "evidence": [
++          "Villafáfila",
++          "parque de fauna",
++          "visitas público en general"
++        ],
++        "category": "naturaleza",
++        "image": "forest"
++      }
++    ]
++  },
++  "extremadura_segura": {
++    "name": "Ayuntamiento de Segura de León · Turismo",
++    "url": "https://seguradeleon.es/plantilla.php?enlace=Turismo",
++    "plans": [
++      {
++        "key": "extremadura-castillo-segura",
++        "title": "Visita al castillo de Segura de León",
++        "municipality": "Segura de León",
++        "province": "Badajoz",
++        "venue": "Castillo de Segura de León",
++        "description": "La oficina municipal ofrece visitas libres y guiadas al interior del castillo. Consultad los horarios y cómo concertar la visita.",
++        "evidence": [
++          "visitas libres al interior del castillo",
++          "segura de león"
++        ],
++        "category": "cultura",
++        "image": "museum"
++      }
++    ]
++  },
++  "extremadura_jayona": {
++    "name": "Ayuntamiento de Fuente del Arco · Mina La Jayona",
++    "url": "https://fuentedelarco.org/mina-la-jayona/",
++    "plans": [
++      {
++        "key": "extremadura-jayona",
++        "title": "Visita guiada a la mina La Jayona",
++        "municipality": "Fuente del Arco",
++        "province": "Badajoz",
++        "venue": "Monumento Natural Mina La Jayona",
++        "description": "Antigua mina de hierro para descubrir la geología y la vegetación del entorno. Confirma la reserva, los horarios y la edad admitida antes de ir.",
++        "evidence": [
++          "Fuente del Arco",
++          "La Jayona",
++          "visita"
++        ],
++        "category": "cultura",
++        "image": "museum"
++      }
++    ]
++  },
++  "asturias_taramundi": {
++    "name": "Ayuntamiento de Taramundi · Os Teixois",
++    "url": "https://www.taramundi.es/conjunto-etnografico-de-teixois",
++    "plans": [
++      {
++        "key": "asturias-os-teixois",
++        "title": "Conjunto etnográfico de Os Teixois",
++        "municipality": "Taramundi",
++        "province": "Asturias",
++        "venue": "Os Teixois, s/n",
++        "description": "El recorrido muestra un molino, un batán y otros ingenios que aprovechan la fuerza del agua. Consulta los horarios de apertura y las tarifas antes de ir.",
++        "evidence": [
++          "Conjunto Etnográfico Os Teixois",
++          "molino hidráulico",
++          "Horario de apertura"
++        ],
++        "category": "cultura",
++        "image": "museum"
++      }
++    ]
++  }
++}
+diff --git a/scripts/sources/expansion_sur_andalucia.py b/scripts/sources/expansion_sur_andalucia.py
+new file mode 100644
+index 0000000..a09e16b
+--- /dev/null
++++ b/scripts/sources/expansion_sur_andalucia.py
+@@ -0,0 +1,180 @@
++"""Agenda Cultural de Andalucía, con las fichas de público familiar."""
++import json
++import re
++from concurrent.futures import ThreadPoolExecutor
++from datetime import date, timedelta
++from urllib.parse import urlencode, urljoin, urlsplit
++
++from .agenda_text import EXCLUDED, FAMILY, coordinate, prices, slug, text
++
++
++URL = 'https://www.juntadeandalucia.es/aaiicc/agendaculturaldeandalucia/buscador'
++HORIZON_DAYS = 90
++AUDIENCES = (1451, 1448)  # Familiar, Primera infancia
++PROVINCES = {'Almería', 'Cádiz', 'Córdoba', 'Granada', 'Huelva', 'Jaén', 'Málaga', 'Sevilla'}
++MONTHS = dict(zip('enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split(), range(1, 13)))
++CARD = re.compile(r'<article\b[^>]*>.*?</article>', re.I | re.S)
++EVENT_LINK = re.compile(r'<a\b[^>]*href="([^" ]+/evento/[^" ]+)"[^>]*>\s*([^<>]+?)\s*</a>', re.I)
++CARD_DATE = re.compile(r'<div class="text-4xl font-light">\s*(\d{1,2})\s*</div>\s*<div>\s*'
++                       r'<div class="text-sm leading-tight uppercase">\s*(\w+)\s*</div>\s*'
++                       r'<div class="text-xs leading-none">\s*(\d{4})\s*</div>', re.I)
++CLOCK = re.compile(r'<i class="far fa-clock[^>]*></i>\s*</div>\s*<div class="text_base">(.*?)</div>', re.I | re.S)
++SCHEMA = re.compile(r'<script\b[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.I | re.S)
++CALENDAR = re.compile(r'<div>\s*<time datetime="(\d{4}-\d{2}-\d{2})"[^>]*>[^<]+</time>'
++                      r'(?:\s*al\s*<time datetime="(\d{4}-\d{2}-\d{2})"[^>]*>[^<]+</time>)?\s*</div>', re.I)
++PRICE = re.compile(r'<p>Precio</p>\s*<p[^>]*>(.*?)</p>', re.I | re.S)
++KIDS_THEME = re.compile(r'<a\b[^>]*href="[^"]+/tematicas/agenda-infantil-y-juvenil"', re.I)
++BODY = re.compile(r'<div\b[^>]*class="[^"]*prose[^"]*"[^>]*>(.*?)</div>', re.I | re.S)
++AGE_RANGE = re.compile(r'\b(?:niños(?: y niñas)?|niñas(?: y niños)?|peques|edades)\s+(?:entre|de)\s+(\d{1,2})\s+(?:a|y)\s+(\d{1,2})\s+años\b', re.I)
++MIN_AGE = re.compile(r'\b(?:recomendad[oa] (?:para )?|público infantil |niños(?: y niñas)? )?(?:a partir de|desde) (?:los )?(\d{1,2}) años\b', re.I)
++FOR_CHILDREN = re.compile(r'\b(?:para (?:toda la familia|todos los públicos|niños(?: y niñas)?|los más pequeños|menores)|'
++                          r'niños y niñas|público infantil|sesión infantil|cine familiar|taller familiar|'
++                          r'campamento infantil|primera infancia)\b', re.I)
++SCHOOL = re.compile(r'\b(?:exclusiv[oa] (?:para |de )?(?:centros|grupos) (?:escolares|docentes)|'
++                    r'dirigid[oa] a (?:centros|grupos) escolares|solo para colegios|sesión escolar)\b', re.I)
++
++
++def pages(fetch, audience, today, limit):
++    query = {'audience': audience, 'date_from': today.isoformat(), 'date_to': limit.isoformat()}
++    for number in range(12):
++        page = fetch(f'{URL}?{urlencode({**query, **({"page": number} if number else {})})}')
++        cards = [card for card in CARD.findall(page) if EVENT_LINK.search(card)]
++        if not cards and 'No hay resultados.' not in page:
++            raise ValueError('La Agenda Cultural de Andalucía no devolvió resultados interpretables')
++        yield from cards
++        if 'Cargar más' not in page:
++            return
++    raise ValueError('La agenda andaluza supera el límite de paginación')
++
++
++def listed_session(card):
++    link = EVENT_LINK.search(card)
++    dates = [date(int(year), MONTHS[month.casefold()], int(day)) for day, month, year in CARD_DATE.findall(card)]
++    if not dates or len(dates) > 2:
++        return None
++    clock = CLOCK.search(card)
++    return urljoin(URL, link[1]), text(link[2]), dates[0], dates[-1], text(clock[1]) if clock else ''
++
++
++def schema_event(markup):
++    for script in SCHEMA.findall(markup):
++        document = json.loads(script)
++        for item in document.get('@graph', [document]):
++            if item.get('@type') == 'Event':
++                return item
++    raise ValueError('La ficha andaluza no contiene una ficha Event válida')
++
++
++def time_value(value):
++    hours = re.findall(r'(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)', value)
++    formatted = ['%02d:%s' % (int(hour), minute) for hour, minute in hours]
++    if len(formatted) == 1:
++        return formatted[0]
++    if len(formatted) == 2 and re.search(r'\d\s*(?:h\s*)?a\s*\d', value):
++        return '–'.join(formatted)
++    return ''
++
++
++def category_image(title):
++    if re.search(r'\b(?:taller(?:es)?|manualidades|experimentos)\b', title, re.I):
++        return 'talleres', 'workshop'
++    if re.search(r'\b(?:exposición|museo)\b', title, re.I):
++        return 'cultura', 'museum'
++    return 'cultura', 'theater'
++
++
++def collect_detail(fetch, today, limit, listing):
++    url, title, start, end, schedule = listing
++    # Long listing ranges often represent a season or a collection of separate events.
++    recurring_storytime = urlsplit(url).path.endswith('/hora-cuento-biblioteca-tomares')
++    if end < today or start > limit or (end - start).days > 7 and not recurring_storytime:
++        return []
++    markup = fetch(url)
++    item = schema_event(markup)
++    location = item.get('location') or {}
++    address = location.get('address') or {}
++    province, municipality = address.get('addressRegion'), address.get('addressLocality')
++    if province not in PROVINCES or not municipality:
++        return []
++    body = ' '.join(text(part) for part in BODY.findall(markup))
++    family_text = ' '.join((title, text(item.get('description')), body))
++    if (EXCLUDED.search(title) or SCHOOL.search(family_text)
++            or item.get('eventStatus', '').endswith(('/EventCancelled', '/EventPostponed'))
++            or not (KIDS_THEME.search(markup) or FAMILY.search(family_text) or FOR_CHILDREN.search(family_text))):
++        return []
++    key = slug(str(item.get('@id') or urlsplit(url).path.split('/')[-1]))[:100]
++    category, image = category_image(title)
++    plan = {
++        'id': f'andalucia-agenda-{key}', 'title': title, 'source': url, 'venue': location.get('name', ''),
++        'municipality': municipality, 'province': province, 'category': category, 'image': image,
++        'description': 'Consulta en la ficha oficial los detalles y las condiciones de participación.',
++    }
++    geo = location.get('geo') or {}
++    lat, lon = coordinate(geo.get('latitude')), coordinate(geo.get('longitude'))
++    if lat is not None and lon is not None:
++        plan.update(lat=lat, lon=lon)
++    if re.search(r'\b(?:teatro|biblioteca|filmoteca|museo|auditorio)\b', plan['venue'], re.I):
++        plan['setting'] = 'interior'
++    amount = PRICE.search(markup)
++    price = prices(amount[1]) if amount else None
++    early_price = re.fullmatch(r'Anticipada (\d+(?:[.,]\d{1,2})?)\s*€, Taquilla (\d+(?:[.,]\d{1,2})?)\s*€', text(amount[1]), re.I) if amount else None
++    if early_price:
++        plan['price'] = float(early_price[1].replace(',', '.'))
++        plan['priceNote'] = f'Entrada anticipada. En taquilla, {early_price[2]} €.'
++    if price is not None:
++        plan['price'] = price
++    hour = time_value(schedule)
++    if hour:
++        plan['time'] = hour
++    if recurring_storytime:
++        return storytime(plan, body, markup, today, limit)
++    ages = list({(int(low), int(high)) for low, high in AGE_RANGE.findall(family_text)})
++    minimums = {int(value) for value in MIN_AGE.findall(family_text)}
++    if len(ages) == 1:
++        plan['ageMin'], plan['ageMax'] = ages[0]
++    elif not ages and len(minimums) == 1:
++        plan['ageMin'] = minimums.pop()
++    plan['date'] = start.isoformat()
++    if end > start:
++        plan['dateEnd'] = end.isoformat()
++        plan.pop('time', None)
++    return [plan]
++
++
++def storytime(plan, body, markup, today, limit):
++    tuesday = re.search(r'martes, de 17:00 a 18:00 horas: niños y niñas de 3 a 5 años', body, re.I)
++    wednesday = re.search(r'miércoles, de 17:00 a 18:00 horas: participantes de 6 años en adelante', body, re.I)
++    if not (tuesday and wednesday):
++        return []
++    rows = {}
++    for value, until in CALENDAR.findall(markup):
++        day = date.fromisoformat(value)
++        if (day.weekday() not in (1, 2) or not today <= day <= limit
++                or until and (date.fromisoformat(until) - day).days not in (0, 1)):
++            continue
++        session = {
++            **plan, 'id': f'{plan["id"]}-{value}', 'date': value, 'time': '17:00–18:00',
++            'description': 'Sesión de cuentacuentos teatralizado con inscripción previa en la biblioteca.',
++            'ageMin': 3 if day.weekday() == 1 else 6,
++        }
++        if day.weekday() == 1:
++            session['ageMax'] = 5
++        if 'participación es gratuita' in body:
++            session['price'] = 0
++        rows[value] = session
++    return list(rows.values())
++
++
++def collect(fetch, today):
++    limit = today + timedelta(days=HORIZON_DAYS)
++    listings = {}
++    for audience in AUDIENCES:
++        for card in pages(fetch, audience, today, limit):
++            session = listed_session(card)
++            if session:
++                listings[session[0]] = session
++    if not listings:
++        return []
++    with ThreadPoolExecutor(max_workers=4) as executor:
++        found = executor.map(lambda row: collect_detail(fetch, today, limit, row), listings.values())
++        return [plan for batch in found for plan in batch]
+diff --git a/scripts/sources/expansion_sur_canarias.py b/scripts/sources/expansion_sur_canarias.py
+new file mode 100644
+index 0000000..462b6b8
+--- /dev/null
++++ b/scripts/sources/expansion_sur_canarias.py
+@@ -0,0 +1,123 @@
++"""Visitas permanentes en centros públicos canarios con ficha oficial."""
++import re
++from typing import NamedTuple, Optional
++
++from .agenda_text import slug, text
++
++
++PREFIX = 'expansion_sur_canarias_'
++LAS_PALMAS = 'Las Palmas'
++TENERIFE = 'Santa Cruz de Tenerife'
++PARQUES = 'https://www.gobiernodecanarias.org/parquesnacionales/'
++CACT = 'https://cactlanzarote.com/es/visita/'
++FUERTEVENTURA = 'https://museosfuerteventura.com/museos/'
++GALDAR = 'https://visitgaldar.es/museos/'
++HIERRO = 'https://www.meridianosau.es/centros/'
++
++
++class Visit(NamedTuple):
++    title: str
++    municipality: str
++    province: str
++    url: str
++    evidence: str
++    description: str
++    setting: Optional[str] = 'interior'
++    category: str = 'cultura'
++    image: str = 'museum'
++    free: bool = False
++
++
++VISITS = {
++    'garajonay': Visit('Centro de Visitantes Juego de Bolas', 'Agulo', TENERIFE,
++                       PARQUES + 'garajonay/visita/centros_y_horarios/index.html', 'Juego de Bolas.*exposición permanente',
++                       'Exposiciones sobre la laurisilva y La Gomera, jardines con flora canaria y miradores en La Palmita.',
++                       None, 'naturaleza', 'forest'),
++    'mancha_blanca': Visit('Centro de Visitantes de Timanfaya', 'Tinajo', LAS_PALMAS,
++                           PARQUES + 'timanfaya/visita/centros_y_horarios/index.html', 'Mancha Blanca.*LZ.67',
++                           'Centro de interpretación de Mancha Blanca para conocer el paisaje volcánico de Timanfaya.',
++                           'interior', 'naturaleza', 'science'),
++    'taburiente': Visit('Centro de Visitantes de la Caldera de Taburiente', 'El Paso', TENERIFE,
++                        PARQUES + 'caldera_de_taburiente/visita/accesos/', 'Centro de Visitantes, ubicado en el término municipal de El Paso',
++                        'Punto de información del parque nacional en El Paso con una sala de audiovisuales dedicada a la Caldera.',
++                        'interior', 'naturaleza', 'science'),
++    'telesforo_bravo': Visit('Centro de Visitantes Telesforo Bravo', 'La Orotava', TENERIFE,
++                             PARQUES + 'teide/visita/centros_y_horarios/index.html', 'Telesforo Bravo.*ofrece una exposición',
++                             'Recorre Tenerife de la costa a la cumbre a través de una exposición sobre el Teide y la isla.',
++                             'interior', 'naturaleza', 'science'),
++    'cactus': Visit('Jardín de Cactus de Lanzarote', 'Teguise', LAS_PALMAS, CACT + 'jardin-de-cactus',
++                    'Jardín de Cactus.*Guatiza', 'Paseo por un jardín de cactus de los cinco continentes en una antigua cantera de Guatiza.',
++                    'exterior', 'naturaleza', 'forest'),
++    'campesino': Visit('Casa Museo del Campesino', 'San Bartolomé', LAS_PALMAS, CACT + 'casa-museo-del-campesino',
++                       'municipio de San Bartolomé.*arquitectura popular',
++                       'Visita por libre a la arquitectura tradicional de Lanzarote y a los espacios dedicados a la vida rural de la isla.',
++                       None),
++    'castillo_san_jose': Visit('Museo Internacional de Arte Contemporáneo Castillo de San José', 'Arrecife', LAS_PALMAS,
++                              CACT + 'castillo-de-san-jose', 'fortaleza.*Museo Internacional de Arte Contemporáneo',
++                              'Visita a una antigua fortaleza de Arrecife que hoy alberga una colección de arte contemporáneo.'),
++    'mirador_rio': Visit('Mirador del Río', 'Haría', LAS_PALMAS, CACT + 'mirador-del-rio', 'Mirador del Río.*La Graciosa',
++                         'Mirador diseñado por César Manrique con vistas del estrecho de El Río y de La Graciosa.',
++                         None, 'escapadas', 'forest'),
++    'alcogida': Visit('Ecomuseo de La Alcogida', 'Puerto del Rosario', LAS_PALMAS, FUERTEVENTURA + 'ecomuseo-de-la-alcogida/',
++                      'Tefía.*Última visita del día', 'Paseo por un poblado rural de Tefía con siete casas tradicionales restauradas.',
++                      None),
++    'arqueologico_fuerteventura': Visit('Museo Arqueológico de Fuerteventura', 'Betancuria', LAS_PALMAS,
++                                        FUERTEVENTURA + 'museo-arqueologico-de-fuerteventura/', r'Roberto Roldán, 21\s*-\s*Betancuria',
++                                        'Objetos arqueológicos y exposiciones sobre los primeros habitantes de Fuerteventura.'),
++    'molinos': Visit('Centro de Interpretación de los Molinos', 'Tuineje', LAS_PALMAS, FUERTEVENTURA + 'tiscamanita-los-molinos/',
++                     'Tiscamanita.*gofio', 'Visita al molino de Tiscamanita para descubrir cómo se molía el cereal y se preparaba el gofio.',
++                     None),
++    'salinas_carmen': Visit('Museo de la Sal y Salinas del Carmen', 'Antigua', LAS_PALMAS, FUERTEVENTURA + 'museo-de-la-sal/',
++                            'Las Salinas del Carmen.*museo interactivo',
++                            'Recorrido por un museo interactivo, las salinas costeras y un esqueleto de cetáceo al aire libre.', None),
++    'atalayita': Visit('Visita guiada al poblado de La Atalayita', 'Antigua', LAS_PALMAS,
++                       'https://museosfuerteventura.com/actividad/la-atalayita-visitas-guiadas/',
++                       'La Atalayita.*Reserva obligatoria',
++                       'Recorrido guiado por las construcciones del antiguo poblado. El cabildo requiere reserva previa.', 'exterior'),
++    'la_guancha': Visit('Centro de Interpretación de La Guancha', 'Gáldar', LAS_PALMAS,
++                        GALDAR + 'centro-de-interpretacion-de-la-guancha', 'La Guancha.*Entrada gratuita',
++                        'Recreaciones y una pasarela para acercarse a los túmulos de la necrópolis aborigen de Gáldar.', None, free=True),
++    'cueva_pintada': Visit('Museo y Parque Arqueológico Cueva Pintada', 'Gáldar', LAS_PALMAS,
++                           GALDAR + 'museo-y-parque-arqueologico-cueva-pintada', 'Cueva Pintada.*comprar la entrada',
++                           'Un recorrido por los restos de Agáldar y las pinturas conservadas en la cueva. Se recomienda comprar con antelación.',
++                           None),
++    'artenara': Visit('Museo Etnográfico Casas Cuevas', 'Artenara', LAS_PALMAS,
++                      'https://fedac.org/museosetnograficos/museo-etnografico-casas-cuevas-artenara/',
++                      'Casas Cuevas (?:de )?Artenara.*Horario', 'Visita a viviendas excavadas que conservan enseres y muestran oficios tradicionales.'),
++    'ciencia_cosmos': Visit('Museo de la Ciencia y el Cosmos', 'San Cristóbal de La Laguna', TENERIFE,
++                            'https://www.museosdetenerife.org/mcc-museo-de-la-ciencia-y-el-cosmos/visitas/',
++                            'actividades para los más pequeños y las familias',
++                            'Exposiciones y actividades sobre ciencia y astronomía, con programación para familias.',
++                            'interior', 'cultura', 'science'),
++    'guinea': Visit('Ecomuseo de Guinea y Lagartario', 'Frontera', TENERIFE, HIERRO + 'ecomuseo-de-guinea-2/',
++                    'visita guiada al tubo volcánico.*Lagarto Gigante',
++                    'Visita guiada al tubo volcánico, al centro del lagarto gigante y a las casas tradicionales del poblado.',
++                    None, 'naturaleza', 'science'),
++    'el_julan': Visit('Centro de Interpretación del Parque Cultural de El Julan', 'El Pinar de El Hierro', TENERIFE,
++                      HIERRO + 'centro-de-interpretacion-del-parque-cultural-de-el-julan/', 'Parque Cultural.*paneles.*Horario',
++                      'Exposición sobre el pueblo bimbache y sus grabados rupestres. Consulta las condiciones por separado para visitar el yacimiento.'),
++}
++
++
++def source_entries():
++    return {PREFIX + key: (visit.title, visit.url) for key, visit in VISITS.items()}
++
++
++def collect_source(key, fetch, today):
++    visit = VISITS[key[len(PREFIX):]]
++    markup = re.sub(r'<(script|style)\b[^>]*>.*?</\1\s*>', ' ', fetch(visit.url), flags=re.I | re.S)
++    content = text(markup)
++    if not re.search(visit.evidence, content, re.I):
++        raise ValueError(f'La ficha oficial no contiene los datos esperados: {visit.title}')
++    if re.search(r'\b(?:permanece|se encuentra|está) cerrad[oa] temporalmente\b', content, re.I):
++        return []
++    plan = {
++        'id': f'canarias-{slug(visit.title)}', 'title': visit.title, 'municipality': visit.municipality,
++        'province': visit.province, 'source': visit.url, 'venue': visit.title, 'permanent': True,
++        'description': visit.description, 'category': visit.category, 'image': visit.image,
++    }
++    if visit.setting is not None:
++        plan['setting'] = visit.setting
++    if visit.free:
++        plan['price'] = 0
++    return [plan]
+diff --git a/scripts/sources/expansion_sur_ceuta.py b/scripts/sources/expansion_sur_ceuta.py
+new file mode 100644
+index 0000000..9ca4b12
+--- /dev/null
++++ b/scripts/sources/expansion_sur_ceuta.py
+@@ -0,0 +1,56 @@
++"""Funciones infantiles en la cartelera oficial del Teatro Revellín."""
++import re
++from datetime import date
++from html import unescape
++from urllib.parse import parse_qs, urlsplit
++
++from .agenda_text import EXCLUDED, FAMILY, slug, text
++
++
++URL = 'https://www.teatrorevellin.es/'
++LISTING = re.compile(r'<a\b[^>]*aria-label=["\']Ficha de ([^\r\n]*?)["\']\s+href=["\']([^"\']+)["\']', re.I)
++PERFORMANCE = re.compile(r'<li\b[^>]*\bdata=["\'](\d{4}-\d{2}-\d{2})\s+[\d:]+["\'][^>]*>\s*'
++                         r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>\s*'
++                         r'<div\b[^>]*class=["\']btn_performance["\'][^>]*>(.*?)</div>', re.I | re.S)
++REVIEWED = {
++    'la-nina-de-la-jungla': ('La niña de la jungla', 'Espectáculo familiar de títeres de Festuc Teatre.'),
++    'mundoarte': ('Mundoarte', 'Actuación navideña de la Academia Mundo Arte incluida en el programa infantil y familiar de Ceuta.'),
++    'the-maravillosos-tenors': ('The Maravillosos Tenors', 'Concierto navideño incluido en el programa infantil y familiar de Ceuta.'),
++}
++DISPLAY_TIME = re.compile(r'\b([01]\d|2[0-3]):([0-5]\d)\b')
++
++
++def collect(fetch, today):
++    page = fetch(URL)
++    performances = {unescape(url): text(title) for title, url in LISTING.findall(page)
++                    if urlsplit(url).netloc == 'www.teatrorevellin.es'}
++    if not performances and 'No hay eventos' not in page:
++        raise ValueError('El Teatro Revellín no devolvió una cartelera interpretable')
++    result = []
++    for url, title in performances.items():
++        if EXCLUDED.search(title):
++            continue
++        detail = fetch(url)
++        content = text(re.sub(r'<(script|style)\b[^>]*>.*?</\1\s*>', ' ', detail, flags=re.I | re.S))
++        curated = REVIEWED.get(slug(title))
++        if not curated and not (FAMILY.search(title) or re.search(r'\b(?:público infantil|público familiar|en familia)\b', content, re.I)):
++            continue
++        for day, booking, label in PERFORMANCE.findall(detail):
++            if date.fromisoformat(day) < today:
++                continue
++            booking = unescape(booking)
++            if urlsplit(booking).netloc != 'es.patronbase.com':
++                continue
++            time = DISPLAY_TIME.search(text(label))
++            performance_id = parse_qs(urlsplit(booking).query).get('perf_id', [''])[0]
++            plan = {
++                'id': f'ceuta-revellin-{slug(title)}-{day}-{slug(performance_id)}',
++                'title': curated[0] if curated else title, 'date': day,
++                'source': url, 'booking': booking, 'municipality': 'Ceuta', 'province': 'Ceuta',
++                'venue': 'Teatro Auditorio Revellín', 'category': 'cultura', 'setting': 'interior', 'image': 'theater',
++                'description': curated[1] if curated else 'Consulta la disponibilidad de entradas y las tarifas por zona.',
++            }
++            if time:
++                plan['time'] = time[0]
++            result.append(plan)
++    return result
+diff --git a/scripts/sources/expansion_sur_melilla.py b/scripts/sources/expansion_sur_melilla.py
+new file mode 100644
+index 0000000..20a3047
+--- /dev/null
++++ b/scripts/sources/expansion_sur_melilla.py
+@@ -0,0 +1,56 @@
++"""Visitas a museos y parques en el directorio de Turismo Melilla."""
++import json
++import re
++from urllib.parse import urlsplit
++
++from .agenda_text import slug, text
++
++
++MUSEOS = 'https://www.melillaturismo.com/que-hacer/museos/'
++PARQUES = 'https://www.melillaturismo.com/que-hacer/parques-jardines/'
++SCHEMA = re.compile(r'<script\b[^>]+type="application/ld\+json"[^>]*>(.*?)</script>', re.I | re.S)
++PLACES = {
++    MUSEOS: {
++        'cuevas-del-conventico': ('Cuevas del Conventico', 'interior', 'Visita a las galerías excavadas en la roca que sirvieron de refugio en la ciudad fortificada.'),
++        'museo-casa-del-reloj': ('Museo Casa del Reloj', 'interior', 'Museo de arte contemporáneo en un edificio histórico del recinto fortificado.'),
++        'museo-de-historia-arqueologia-y-etnologia': ('Museo de Historia, Arqueología y Etnología', 'interior', 'Piezas y maquetas para conocer la historia de la ciudad y las culturas sefardí y amazigh.'),
++        'aljibes-de-las-penuelas': ('Aljibes de las Peñuelas', 'interior', 'Visita a los antiguos depósitos de agua de Melilla la Vieja.'),
++    },
++    PARQUES: {
++        'parque-forestal-juan-carlos-i-rey': ('Parque Forestal Juan Carlos I Rey', 'exterior', 'Paseo en familia por el lago artificial y las zonas de juego infantil.'),
++        'parque-hernandez': ('Parque Hernández', 'exterior', 'Paseo al aire libre por uno de los jardines históricos de Melilla.'),
++        'parque-lobera': ('Parque Lobera', 'exterior', 'Paseo por un parque histórico con zonas ajardinadas junto a las fortificaciones.'),
++    },
++}
++
++
++def official_items(markup):
++    for block in SCHEMA.findall(markup):
++        for item in json.loads(block).get('@graph', []):
++            if item.get('@type') == 'ItemList':
++                yield from (row['item'] for row in item['itemListElement'])
++
++
++def collect(fetch, today):
++    plans = {}
++    for page, named_places in PLACES.items():
++        content = fetch(page)
++        items = list(official_items(content))
++        if not items:
++            raise ValueError('Turismo Melilla no devolvió su listado de lugares')
++        free_museums = page == MUSEOS and bool(re.search(r'Todos los museos son gratu[íi]tos', text(content), re.I))
++        for item in items:
++            key = slug(item.get('name', ''))
++            url = item.get('url', '')
++            if key not in named_places or key in plans or urlsplit(url).netloc != 'www.melillaturismo.com':
++                continue
++            title, setting, description = named_places[key]
++            plans[key] = {
++                'id': f'melilla-turismo-{key}', 'title': title, 'municipality': 'Melilla', 'province': 'Melilla',
++                'source': url, 'permanent': True, 'venue': item.get('address', {}).get('streetAddress') or title,
++                'description': description, 'setting': setting, 'category': 'cultura' if page == MUSEOS else 'naturaleza',
++                'image': 'museum' if page == MUSEOS else 'forest',
++            }
++            if free_museums or page == PARQUES:
++                plans[key]['price'] = 0
++    return list(plans.values())
+diff --git a/scripts/sources/vias_verdes.json b/scripts/sources/vias_verdes.json
+new file mode 100644
+index 0000000..7175139
+--- /dev/null
++++ b/scripts/sources/vias_verdes.json
+@@ -0,0 +1,107 @@
++{
++  "alcoi": {"title": "Vía Verde de Alcoi", "accesses": [["inicio", "Alcoi/Alcoy", "Alicante/Alacant", 38.7092, -0.470655], ["fin", "Ibi", "Alicante/Alacant", 38.625189, -0.561741]]},
++  "alfara": {"title": "Vía Verde de Alfara", "accesses": [["inicio", "Burjassot", "Valencia/València", 39.503677, -0.402947]]},
++  "antic-trenet": {"title": "Camino Natural Vía Verde del Antic Trenet", "accesses": [["inicio", "Carcaixent", "Valencia/València", 39.11996, -0.45399], ["fin", "Tavernes de la Valldigna", "Valencia/València", 39.078971, -0.230777]]},
++  "arditurri": {"title": "Vía Verde de Arditurri", "accesses": [["inicio", "Pasaia", "Gipuzkoa", 43.3188, -1.917097], ["fin", "Oiartzun", "Gipuzkoa", 43.283985, -1.803828]]},
++  "argamasilla-de-alba": {"title": "Vía Verde de Argamasilla de Alba", "accesses": [["fin", "Argamasilla de Alba", "Ciudad Real", 39.135317, -3.076893]]},
++  "arrazola": {"title": "Vía Verde de Arrazola", "accesses": [["inicio", "Atxondo", "Bizkaia", 43.128624, -2.582902]]},
++  "atxuri": {"title": "Vía Verde de Atxuri", "accesses": [["inicio", "Mungia", "Bizkaia", 43.356216, -2.852744]]},
++  "barrio-del-peral": {"title": "Vía Verde del Barrio de Peral", "accesses": [["inicio", "Cartagena", "Murcia", 37.631323, -0.99371]]},
++  "benidorm": {"title": "Vía Verde Benidorm", "accesses": [["inicio", "Benidorm", "Alicante/Alacant", 38.545989, -0.1551]]},
++  "besaya": {"title": "Vía Verde del Besaya", "accesses": [["inicio", "Suances", "Cantabria", 43.42567, -4.034613], ["fin", "Los Corrales de Buelna", "Cantabria", 43.285858, -4.076207]]},
++  "bidasoa": {"title": "Vía Verde del Bidasoa", "accesses": [["inicio", "Bertizarana", "Navarra", 43.136541, -1.615824], ["fin", "Irun", "Gipuzkoa", 43.341198, -1.776438]]},
++  "campo-de-calatrava": {"title": "Vía Verde del Campo de Calatrava", "accesses": [["fin", "Aldea del Rey", "Ciudad Real", 38.707153, -3.832793]]},
++  "campo-de-cartagena": {"title": "Vía Verde del Campo de Cartagena", "accesses": [["inicio", "Cartagena", "Murcia", 37.645099, -1.004684], ["fin", "Totana", "Murcia", 37.763621, -1.495821]]},
++  "canfranero": {"title": "Camino Natural Vía Verde del Canfranero", "accesses": [["inicio", "Huesca", "Huesca", 42.133587, -0.414256]]},
++  "carrilet-de-la-cava": {"title": "Camino Natural Vía Verde del Carrilet de la Cava", "accesses": [["inicio", "Tortosa", "Tarragona", 40.780133, 0.530701]]},
++  "carrilet-girona-sant-feliu": {"title": "Camino Natural Vía Verde del Carrilet Girona - Sant Feliu de Guíxols", "accesses": [["inicio", "Girona", "Girona", 41.974468, 2.82494], ["fin", "Sant Feliu de Guíxols", "Girona", 41.785939, 3.035311]]},
++  "carrilet-olot-girona": {"title": "Camino Natural Vía Verde del Carrilet Olot - Girona", "accesses": [["inicio", "Olot", "Girona", 42.17518, 2.479817], ["fin", "Girona", "Girona", 41.989501, 2.823755]]},
++  "cerco": {"title": "Vía Verde del Cerco", "accesses": [["inicio", "Peñarroya-Pueblonuevo", "Córdoba", 38.296733, -5.265911]]},
++  "cidacos": {"title": "Camino Natural Vía Verde del Cidacos", "accesses": [["inicio", "Calahorra", "La Rioja", 42.301091, -1.967692], ["fin", "Arnedillo", "La Rioja", 42.208877, -2.240745]]},
++  "compostela-tambre-lenguelle": {"title": "Vía Verde de Compostela-Tambre-Lengüelle", "accesses": [["fin", "Cerceda", "A Coruña", 43.167709, -8.47101]]},
++  "delta-del-ebre-aldea": {"title": "Vía Verde del Delta de l´Ebre (tramo L´Aldea)", "accesses": [["inicio", "L'Aldea", "Tarragona", 40.746846, 0.62245]]},
++  "denia": {"title": "Camino Natural Vía Verde de Dénia", "accesses": [["inicio", "Dénia", "Alicante/Alacant", 38.842109, 0.091029], ["fin", "els Poblets", "Alicante/Alacant", 38.846967, 0.024415]]},
++  "dicido": {"title": "Vía Verde Minas de Dícido", "accesses": [["inicio", "Castro-Urdiales", "Cantabria", 43.36434, -3.194459]]},
++  "el-cortijo": {"title": "Vía Verde de El Cortijo", "accesses": [["inicio", "Logroño", "La Rioja", 42.491052, -2.518166]]},
++  "el-ronquillo": {"title": "Vía Verde de El Ronquillo", "accesses": [["inicio", "El Ronquillo", "Sevilla", 37.676563, -6.184396]]},
++  "embarcadero-del-hornillo": {"title": "Vía Verde del Embarcadero del Hornillo", "accesses": [["inicio", "Águilas", "Murcia", 37.408864, -1.567055]]},
++  "entre-rios": {"title": "Camino Natural Vía Verde Entre Ríos", "accesses": [["inicio", "Rota", "Cádiz", 36.637064, -6.369908], ["fin", "Chipiona", "Cádiz", 36.757369, -6.392912]]},
++  "eo": {"title": "Vía Verde del Eo", "accesses": [["inicio", "San Tirso de Abres", "Asturias", 43.413416, -7.147495], ["fin", "A Pontenova", "Lugo", 43.347573, -7.191855]]},
++  "esla": {"title": "Camino Natural Vía Verde del Esla", "accesses": [["inicio", "Valencia de Don Juan", "León", 42.296532, -5.513376], ["fin", "Villaornate y Castro", "León", 42.209307, -5.528348]]},
++  "fc-baeza-utiel": {"title": "Camino Natural Vía Verde del Renacimiento (Sierra de Alcaraz)", "accesses": [["inicio", "Albacete", "Albacete", 39.000876, -1.875949], ["fin", "Alcaraz", "Albacete", 38.697103, -2.481353]]},
++  "fc-baeza-utiel-reolid-segura": {"title": "Camino Natural Vía Verde del Renacimiento (Reolid-Segura)", "accesses": [["inicio", "Salobre", "Albacete", 38.626633, -2.570056], ["fin", "Arroyo del Ojanco", "Jaén", 38.337312, -2.873798]]},
++  "fc-del-irati": {"title": "Vía Verde del Ferrocarril del Irati", "accesses": [["inicio", "Lumbier", "Navarra", 42.649892, -1.31075], ["fin", "Liédena", "Navarra", 42.615881, -1.276487]]},
++  "ferro-i-del-carbo": {"title": "Camino Natural Vía Verde del Ferro i del Carbó", "accesses": [["inicio", "Ripoll", "Girona", 42.195978, 2.195795]]},
++  "ferrocarril-estrategico": {"title": "Vía Verde del Ferrocarril Estratégico", "accesses": [["inicio", "Carreño", "Asturias", 43.54702, -5.773534]]},
++  "fuso": {"title": "Vía Verde de Fuso", "accesses": [["inicio", "Oviedo", "Asturias", 43.352135, -5.844193]]},
++  "gasolina": {"title": "Vía Verde de la Gasolina", "accesses": [["inicio", "Madrid", "Madrid", 40.463151, -3.579473]]},
++  "guadalimar": {"title": "Camino Natural Vía Verde del Guadalimar", "accesses": [["inicio", "Linares", "Jaén", 38.078123, -3.583432]]},
++  "guadiana": {"title": "Camino Natural Vía Verde del Guadiana", "accesses": [["inicio", "El Granado", "Huelva", 37.523987, -7.492519], ["fin", "El Almendro", "Huelva", 37.571938, -7.399639]]},
++  "guadiato-y-los-pedroches": {"title": "Vía Verde del Guadiato y Los Pedroches", "accesses": [["inicio", "Peñarroya-Pueblonuevo", "Córdoba", 38.296855, -5.265718], ["fin", "Villanueva del Duque", "Córdoba", 38.367673, -5.002263]]},
++  "guadix-almendricos-huercal-overa": {"title": "Vía Verde del FC. Guadix-Almendricos (Almendricos - Huercal Overa)", "accesses": [["inicio", "Lorca", "Murcia", 37.475764, -1.778647], ["fin", "Huércal-Overa", "Almería", 37.392463, -1.963045]]},
++  "italica": {"title": "Camino Natural Vía Verde de Itálica", "accesses": [["inicio", "Camas", "Sevilla", 37.403244, -6.037277], ["fin", "Sevilla", "Sevilla", 37.392157, -6.014431]]},
++  "kadagua": {"title": "Vía Verde de Kadagua", "accesses": [["inicio", "Alonsotegi", "Bizkaia", 43.235015, -3.009324], ["fin", "Güeñes", "Bizkaia", 43.193281, -3.063152]]},
++  "la-camocha": {"title": "Vía Verde de La Camocha", "accesses": [["inicio", "Gijón", "Asturias", 43.485086, -5.669428]]},
++  "la-cantera": {"title": "Vía Verde de La Cantera", "accesses": [["fin", "Alacant/Alicante", "Alicante/Alacant", 38.361005, -0.449501]]},
++  "la-costera-sur": {"title": "Vía Verde de La Costera Sur", "accesses": [["inicio", "Murcia", "Murcia", 37.971081, -1.096882]]},
++  "la-orkonera": {"title": "Vía Verde de La Orkonera", "accesses": [["inicio", "Valle de Trápaga-Trapagaran", "Bizkaia", 43.293477, -3.020794], ["fin", "Ortuella", "Bizkaia", 43.300809, -3.052933]]},
++  "la-safor": {"title": "Camino Natural Vía Verde de la Safor", "accesses": [["inicio", "Gandia", "Valencia/València", 38.969616, -0.179375], ["fin", "Oliva", "Valencia/València", 38.926185, -0.124785]]},
++  "laciana": {"title": "Camino Natural Vía Verde de Laciana", "accesses": [["inicio", "Villablino", "León", 42.948122, -6.3964]]},
++  "las-lagunas": {"title": "Vía Verde de Las Lagunas", "accesses": [["inicio", "La Roda de Andalucía", "Sevilla", 37.207055, -4.77513], ["fin", "Pedrera", "Sevilla", 37.222092, -4.891773]]},
++  "linares": {"title": "Vía Verde de Linares", "accesses": [["inicio", "Linares", "Jaén", 38.095647, -3.622215]]},
++  "liria": {"title": "Vía Verde de Llíria", "accesses": [["inicio", "Llíria", "Valencia/València", 39.623287, -0.591162], ["fin", "Benaguasil", "Valencia/València", 39.577184, -0.598249]]},
++  "llobregat": {"title": "Vía Verde del Llobregat", "accesses": [["inicio", "Olvan", "Barcelona", 42.072122, 1.870331], ["fin", "Cercs", "Barcelona", 42.119138, 1.880806]]},
++  "lucainena": {"title": "Camino Natural Vía Verde de Lucainena de las Torres", "accesses": [["inicio", "Lucainena de las Torres", "Almería", 37.043489, -2.202202], ["fin", "Níjar", "Almería", 36.993448, -2.067241]]},
++  "maigmo": {"title": "Camino Natural Vía Verde del Maigmó", "accesses": [["inicio", "Agost", "Alicante/Alacant", 38.407313, -0.614983], ["fin", "Tibi", "Alicante/Alacant", 38.500304, -0.602981]]},
++  "mar": {"title": "Vía Verde del Mar", "accesses": [["inicio", "Orpesa/Oropesa del Mar", "Castellón/Castelló", 40.082071, 0.136326], ["fin", "Benicàssim/Benicasim", "Castellón/Castelló", 40.057823, 0.085347]]},
++  "matagorda": {"title": "Vía Verde Matagorda", "accesses": [["inicio", "Puerto Real", "Cádiz", 36.5314, -6.209855]]},
++  "mazarron": {"title": "Vía Verde de Mazarrón", "accesses": [["inicio", "Fuente Álamo de Murcia", "Murcia", 37.690216, -1.286334], ["fin", "Mazarrón", "Murcia", 37.597957, -1.335504]]},
++  "mina-la-jayona": {"title": "Camino Natural Vía Verde Mina La Jayona", "accesses": [["inicio", "Fuente del Arco", "Badajoz", 38.163562, -5.899931], ["fin", "Azuaga", "Badajoz", 38.265946, -5.76409]]},
++  "minas-de-san-quintin": {"title": "Vía Verde Minas de San Quintín", "accesses": [["inicio", "Almodóvar del Campo", "Ciudad Real", 38.715041, -4.175075]]},
++  "molinos-del-agua": {"title": "Camino Natural Vía Verde de los Molinos de Agua", "accesses": [["inicio", "San Juan del Puerto", "Huelva", 37.323233, -6.845706], ["fin", "Valverde del Camino", "Huelva", 37.568483, -6.75101]]},
++  "monfrague": {"title": "Camino Natural Vía Verde de Monfragüe", "accesses": [["inicio", "Malpartida de Plasencia", "Cáceres", 39.94711, -6.08623]]},
++  "montes-de-hierro": {"title": "Camino Natural Vía Verde de Montes de Hierro", "accesses": [["inicio", "Sopuerta", "Bizkaia", 43.233037, -3.196841], ["fin", "Muskiz", "Bizkaia", 43.350181, -3.143319]]},
++  "mutiloa-ormaiztegi": {"title": "Vía Verde del Mutiloa-Ormaiztegi", "accesses": [["inicio", "Mutiloa", "Gipuzkoa", 43.032949, -2.294617], ["fin", "Ormaiztegi", "Gipuzkoa", 43.038831, -2.258844]]},
++  "noroeste": {"title": "Camino Natural Vía Verde del Noroeste", "accesses": [["inicio", "Murcia", "Murcia", 38.020448, -1.171888], ["fin", "Caravaca de la Cruz", "Murcia", 38.102496, -1.853768]]},
++  "pas": {"title": "Camino Natural Vía Verde del Pas", "accesses": [["inicio", "Corvera de Toranzo", "Cantabria", 43.198886, -3.923525], ["fin", "El Astillero", "Cantabria", 43.397111, -3.8199]]},
++  "piquillo": {"title": "Vía Verde del Piquillo", "accesses": [["inicio", "Castro-Urdiales", "Cantabria", 43.353264, -3.16682]]},
++  "plazaola-leitzaran": {"title": "Camino Natural Vía Verde del Plazaola", "accesses": [["fin", "Andoain", "Gipuzkoa", 43.225497, -2.007057]]},
++  "poblete": {"title": "Vía Verde de Poblete", "accesses": [["inicio", "Ciudad Real", "Ciudad Real", 38.974328, -3.939118]]},
++  "prejano": {"title": "Vía Verde de Préjano", "accesses": [["inicio", "Arnedillo", "La Rioja", 42.20716, -2.201669]]},
++  "puerto-real-san-fernando": {"title": "Vía Verde Puerto Real - San Fernando", "accesses": [["inicio", "Puerto Real", "Cádiz", 36.522032, -6.164212], ["fin", "San Fernando", "Cádiz", 36.475915, -6.192983]]},
++  "ribera-costera": {"title": "Vía Verde Ribera Costera", "accesses": [["inicio", "Manuel", "Valencia/València", 39.038821, -0.489205]]},
++  "rincon-de-la-victoria": {"title": "Vía Verde del Rincón de la Victoria", "accesses": [["inicio", "Rincón de la Victoria", "Málaga", 36.713319, -4.314729]]},
++  "rio-guadarrama": {"title": "Vía Verde del Río Guadarrama", "accesses": [["inicio", "Móstoles", "Madrid", 40.329978, -3.884583]]},
++  "rio-oja": {"title": "Camino Natural Vía Verde del Río Oja", "accesses": [["inicio", "Ezcaray", "La Rioja", 42.326839, -3.00979]]},
++  "rioturbio": {"title": "Vía Verde de Rioturbio", "accesses": [["inicio", "Mieres", "Asturias", 43.252531, -5.772253]]},
++  "ruta-de-la-plata-barcial-pobladura": {"title": "Camino Natural Vía Verde Ruta de la Plata (Barcial-Pobladura)", "accesses": [["inicio", "Barcial del Barco", "Zamora", 41.934192, -5.659958]]},
++  "ruta-de-la-plata-plasencia-bejar": {"title": "Camino Natural Vía Verde Ruta de la Plata (Plasencia - Béjar)", "accesses": [["fin", "Plasencia", "Cáceres", 40.022569, -6.099083]]},
++  "ruta-de-la-plata-salamanca-alba-tormes": {"title": "Camino Natural Vía Verde Ruta de la Plata (Salamanca-Alba de Tormes)", "accesses": [["inicio", "Alba de Tormes", "Salamanca", 40.809437, -5.535874], ["fin", "Carbajosa de la Sagrada", "Salamanca", 40.94342, -5.65097]]},
++  "salnes": {"title": "Vía Verde do Salnés", "accesses": [["inicio", "Vilagarcía de Arousa", "Pontevedra", 42.584979, -8.736024], ["fin", "Portas", "Pontevedra", 42.587521, -8.657823]]},
++  "santander-mediterraneo-burgos": {"title": "Camino Natural Vía Verde FC. Santander - Mediterráneo (Burgos-Cascajares de la Sierra)", "accesses": [["inicio", "Burgos", "Burgos", 42.331826, -3.710533], ["fin", "Cascajares de la Sierra", "Burgos", 42.055628, -3.386945]]},
++  "santander-mediterraneo-calatayud": {"title": "Camino Natural Vía Verde FC. Santander - Mediterráneo (tramo Calatayud)", "accesses": [["inicio", "Calatayud", "Zaragoza", 41.320819, -1.655104]]},
++  "santander-mediterraneo-daroca-jiloca": {"title": "Camino Natural Vía Verde FC. Santander - Mediterráneo (Campo de Daroca-Jiloca)", "accesses": [["fin", "Ojos Negros", "Teruel", 40.715017, -1.531665]]},
++  "santander-mediterraneo-soria-hontoria": {"title": "Camino Natural Vía Verde FC. Santander - Mediterráneo (Soria-Hontoria del Pinar)", "accesses": [["inicio", "Soria", "Soria", 41.753396, -2.479708], ["fin", "Hontoria del Pinar", "Burgos", 41.846938, -3.163592]]},
++  "santander-mediterraneo-valcorba-ciria": {"title": "Camino Natural Vía Verde FC. Santander - Mediterráneo (Valcorba-Ciria)", "accesses": [["inicio", "Soria", "Soria", 41.75657, -2.407101]]},
++  "sierra-de-la-demanda": {"title": "Camino Natural Vía Verde de la Sierra de la Demanda", "accesses": [["inicio", "Arlanzón", "Burgos", 42.321934, -3.46191], ["fin", "Monterrubio de la Demanda", "Burgos", 42.146855, -3.115083]]},
++  "sierra-nevada": {"title": "Vía Verde de Sierra Nevada", "accesses": [["inicio", "Güéjar Sierra", "Granada", 37.154371, -3.432802]]},
++  "tarazonica": {"title": "Camino Natural Vía Verde del Tarazonica", "accesses": [["inicio", "Tudela", "Navarra", 42.059485, -1.597597], ["fin", "Tarazona", "Zaragoza", 41.905344, -1.720664]]},
++  "tharsis-odiel": {"title": "Vía Verde Tharsis-Odiel", "accesses": [["inicio", "Huelva", "Huelva", 37.26461, -6.973653]]},
++  "tierra-de-campos": {"title": "Vía Verde de Tierra de Campos", "accesses": [["inicio", "Villalón de Campos", "Valladolid", 42.095176, -5.027163], ["fin", "Cuenca de Campos", "Valladolid", 42.055747, -5.048092]]},
++  "torrevieja": {"title": "Vía Verde de Torrevieja", "accesses": [["inicio", "Torrevieja", "Alicante/Alacant", 37.978771, -0.691918]]},
++  "tren-40-dias": {"title": "Vía Verde del Tren de los 40 Días", "accesses": [["inicio", "Carabaña", "Madrid", 40.247953, -3.23006], ["fin", "Estremera", "Madrid", 40.19092, -3.113831]]},
++  "tren-burra": {"title": "Camino Natural Vía Verde del Tren Burra", "accesses": [["inicio", "Palencia", "Palencia", 42.007579, -4.540503], ["fin", "Castromocho", "Palencia", 42.035056, -4.873687]]},
++  "tren-burra-zaratan": {"title": "Vía Verde Tren Burra. Tramo Zaratán", "accesses": [["inicio", "Zaratán", "Valladolid", 41.657541, -4.79355]]},
++  "trenillo": {"title": "Camino Natural Vía Verde del Trenillo", "accesses": [["inicio", "Villacañas", "Toledo", 39.62395, -3.329855], ["fin", "Quintanar de la Orden", "Toledo", 39.594513, -3.049973]]},
++  "trenillo-de-la-calza": {"title": "Vía Verde del Trenillo de la Calzá", "accesses": [["inicio", "Argamasilla de Calatrava", "Ciudad Real", 38.714277, -4.071841]]},
++  "tunel-de-morlans": {"title": "Vía Verde Túnel de Morlans", "accesses": [["inicio", "Donostia/San Sebastián", "Gipuzkoa", 43.308306, -1.982026]]},
++  "urola": {"title": "Vía Verde del Urola", "accesses": [["inicio", "Zumaia", "Gipuzkoa", 43.283129, -2.263414], ["fin", "Legazpi", "Gipuzkoa", 43.035628, -2.338789]]},
++  "valle-de-loredo": {"title": "Vía Verde del Valle de Loredo", "accesses": [["inicio", "Mieres", "Asturias", 43.272007, -5.819723]]},
++  "valle-del-eresma": {"title": "Camino Natural Vía Verde del Valle del Eresma", "accesses": [["inicio", "Segovia", "Segovia", 40.927677, -4.11927], ["fin", "Olmedo", "Valladolid", 41.277842, -4.67897]]},
++  "valle-del-turon": {"title": "Vía Verde del Valle de Turón", "accesses": [["inicio", "Mieres", "Asturias", 43.210981, -5.786874]]},
++  "valles": {"title": "Vía Verde del Vallès", "accesses": [["inicio", "Cerdanyola del Vallès", "Barcelona", 41.500968, 2.091177], ["fin", "Sant Quirze del Vallès", "Barcelona", 41.514093, 2.092506]]},
++  "vegas-del-guadiana": {"title": "Camino Natural Vía Verde Vegas del Guadiana", "accesses": [["fin", "Villanueva de la Serena", "Badajoz", 38.969801, -5.798979]]},
++  "vigo-redondela": {"title": "Vía Verde de Vigo-Redondela", "accesses": [["inicio", "Vigo", "Pontevedra", 42.237428, -8.706426], ["fin", "Redondela", "Pontevedra", 42.273469, -8.668838]]},
++  "xixarra": {"title": "Vía Verde del Xixarra", "accesses": [["inicio", "Villena", "Alicante/Alacant", 38.621079, -0.934715], ["fin", "Biar", "Alicante/Alacant", 38.63764, -0.781104]]},
++  "xurra": {"title": "Vía Verde Xurra", "accesses": [["inicio", "València", "Valencia/València", 39.482876, -0.351181], ["fin", "Puçol", "Valencia/València", 39.617107, -0.307717]]}
++}
+diff --git a/scripts/sources/vias_verdes.py b/scripts/sources/vias_verdes.py
+new file mode 100644
+index 0000000..1f710bf
+--- /dev/null
++++ b/scripts/sources/vias_verdes.py
+@@ -0,0 +1,95 @@
++"""Accesos peatonales del Programa Vías Verdes, geolocalizados con el IGN."""
++import json
++import re
++from concurrent.futures import ThreadPoolExecutor
++from pathlib import Path
++
++from .agenda_text import slug, text
++
++
++URL = 'https://viasverdes.com/Itinerarios/'
++PREFIX = 'vias_verdes_'
++ROW = re.compile(r'<tr\b[^>]*>(.*?)</tr>', re.I | re.S)
++CELL = re.compile(r'<td\b[^>]*>(.*?)</td>', re.I | re.S)
++ICON = re.compile(r'/ico_([a-z]+)\.png', re.I)
++COORDINATES = re.compile(r'(\d+\.\d+)°?\s*,\s*(-?\d+\.\d+)°?')
++DISTANCE = re.compile(r'^(\d+(?:[,.]\d+)?)\s*(km|m)\b', re.I)
++CLOSURE = re.compile(
++    r'\bcierre(?:s)?(?:[- ](?:temporal(?:es)?|total(?:es)?|parcial(?:es)?))? de la v[ií]a verde\b'
++    r'|\bcerrad[oa]s? al (?:p[aá]blico|paso|tr[aá]nsito)\b'
++    r'|\bno est[aá] permitido circular por la v[ií]a\b'
++    r'|\b(?:tramo|t[uú]nel|acceso) cerrad[oa]\b'
++    r'|\b(?:cerrad[oa]|cierre temporal) (?:por obras|hasta nuevo aviso)\b',
++    re.I,
++)
++
++
++def routes_by_province():
++    dataset = json.loads(Path(__file__).with_suffix('.json').read_text(encoding='utf-8'))
++    groups = {}
++    for route_id, route in dataset.items():
++        for access in route['accesses']:
++            province = access[2]
++            key = PREFIX + slug(province).replace('-', '_')
++            name, routes = groups.setdefault(key, (province, {}))
++            title, accesses = routes.setdefault(route_id, (route['title'], []))
++            accesses.append(access)
++    return groups
++
++
++PROVINCES = routes_by_province()
++
++
++def source_entries():
++    return {key: (f'Programa Vías Verdes · {province}', URL)
++            for key, (province, _) in PROVINCES.items()}
++
++
++def collect_route(fetch, route_id, title, accesses):
++    source = f'{URL}{route_id}/'
++    page = fetch(source)
++    fields = {}
++    for row in ROW.findall(page):
++        cells = CELL.findall(row)
++        if len(cells) == 2 and (icon := ICON.search(cells[0])):
++            fields[icon[1].lower()] = text(cells[1])
++    if not fields:
++        raise ValueError(f'No se encontró la ficha oficial de {route_id}')
++    distance = DISTANCE.match(fields.get('longitud', ''))
++    if (not distance or not re.search(r'\bsenderistas\b', fields.get('ciclistas', ''), re.I)
++            or CLOSURE.search(text(page))):
++        return []
++    length = f'{distance[1].replace(".", ",")} {distance[2].lower()}'
++    plans = []
++    for edge, town, province, lat, lon in accesses:
++        published = COORDINATES.fullmatch(fields.get(edge, ''))
++        if published is None or tuple(map(float, published.groups())) != (lat, lon):
++            continue
++        plans.append({
++            'id': f'via-verde-{route_id}-{edge}',
++            'title': f'{title} · paseo desde {town}',
++            'municipality': town,
++            'province': province,
++            'source': source,
++            'date': None,
++            'permanent': True,
++            'lat': lat,
++            'lon': lon,
++            'setting': 'exterior',
++            'category': 'naturaleza',
++            'image': 'forest',
++            'venue': f'Acceso peatonal en {town}',
++            'description': (
++                f'Paseo por libre desde el acceso de {town}. La vía completa mide {length}. '
++                'Podéis elegir un tramo corto de ida y vuelta. En la ficha oficial tenéis el mapa, el firme y los avisos.'
++            ),
++        })
++    return plans
++
++
++def collect_source(key, fetch, today):
++    _, routes = PROVINCES[key]
++    with ThreadPoolExecutor(max_workers=min(3, len(routes))) as executor:
++        tasks = [executor.submit(collect_route, fetch, route_id, title, accesses)
++                 for route_id, (title, accesses) in routes.items()]
++        return [plan for task in tasks for plan in task.result()]
+diff --git a/scripts/update_agendas.py b/scripts/update_agendas.py
+index ea73634..fa7a9d1 100644
+--- a/scripts/update_agendas.py
++++ b/scripts/update_agendas.py
+@@ -27,6 +27,10 @@ from sources.ocio_bolas_independientes import collect_source as collect_ball_par
+ from sources.ocio_bolas_independientes import source_entries as ball_park_sources
+ from sources.ocio_parques import collect_parques, source_entries as theme_park_sources
+ from sources import ocio_rural_centro, ocio_rural_este, ocio_rural_norte, ocio_rural_sur
++from sources import expansion_este, expansion_norte, expansion_sur_canarias, vias_verdes
++from sources.expansion_sur_andalucia import URL as ANDALUCIA_FAMILIAS_URL
++from sources.expansion_sur_ceuta import URL as CEUTA_REVELLIN_URL
++from sources.expansion_sur_melilla import MUSEOS as MELILLA_MUSEOS_URL
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ BUNDLED_SNAPSHOT = ROOT / 'src' / 'data' / 'official-plans.json'
+@@ -47,6 +51,9 @@ SOURCES = {
+                   'https://analisi.transparenciacatalunya.cat/d/rhpv-yr4f'),
+     'andalucia': ('Teatro Cánovas · Junta de Andalucía',
+                   'https://www.juntadeandalucia.es/aaiicc/teatros/teatro-canovas/temporada-2627'),
++    'expansion_sur_andalucia': ('Agenda familiar · Junta de Andalucía', ANDALUCIA_FAMILIAS_URL),
++    'expansion_sur_ceuta': ('Programación familiar · Teatro Auditorio del Revellín', CEUTA_REVELLIN_URL),
++    'expansion_sur_melilla': ('Museos y parques · Turismo de Melilla', MELILLA_MUSEOS_URL, 'venue'),
+     'madrid_ciudad': ('Agenda · Ayuntamiento de Madrid', 'https://datos.madrid.es/dataset/300107-0-agenda-actividades-eventos'),
+     'madrid_teatros': ('Red de Teatros · Comunidad de Madrid', 'https://gestiona.madrid.org/clas_artes/red/familiar.html'),
+     'madrid_rivas': ('Agenda de Infancia · Ayuntamiento de Rivas Vaciamadrid',
+@@ -152,6 +159,10 @@ for entries, collect in (
+     (ocio_rural_este.source_entries, ocio_rural_este.collect_source),
+     (ocio_rural_norte.source_entries, ocio_rural_norte.collect_source),
+     (ocio_rural_sur.source_entries, ocio_rural_sur.collect_source),
++    (expansion_este.source_entries, expansion_este.collect_source),
++    (expansion_norte.source_entries, expansion_norte.collect_source),
++    (expansion_sur_canarias.source_entries, expansion_sur_canarias.collect_source),
++    (vias_verdes.source_entries, vias_verdes.collect_source),
+ ):
+     group = entries()
+     SOURCES.update(group)
