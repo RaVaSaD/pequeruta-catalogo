@@ -122,16 +122,21 @@ index 0000000..4e9ba40
 +    with_time = {(town, day, title) for town, day, time, title in plans if time}
 +    return [plan for (town, day, time, title), plan in plans.items() if time or (town, day, title) not in with_time]
 diff --git a/scripts/sources/madrid_muestra_libro.py b/scripts/sources/madrid_muestra_libro.py
-index 5c4b996..a23315b 100644
+index 5c4b996..422408f 100644
 --- a/scripts/sources/madrid_muestra_libro.py
 +++ b/scripts/sources/madrid_muestra_libro.py
-@@ -1,4 +1,5 @@
+@@ -1,7 +1,10 @@
  """Exposiciones y cuentacuentos itinerantes del Portal del Lector de Madrid."""
++import json
 +import logging
  import re
  from concurrent.futures import ThreadPoolExecutor
  from datetime import date, timedelta
-@@ -18,8 +19,11 @@ EDITION = re.compile(r'<div class="field--content--item field--content--item--co
++from pathlib import Path
+ from urllib.parse import urljoin
+ 
+ from .agenda_text import text
+@@ -18,8 +21,11 @@ EDITION = re.compile(r'<div class="field--content--item field--content--item--co
  EDITION_ID = re.compile(r'aria-controls="edition-details-(\d+)"')
  DATES = re.compile(r'<p class="field--content--item--dates">(.+?)</p>', re.S)
  PLACE = re.compile(r'<p class="field--content--item--place">(.+?)</p>', re.S)
@@ -144,7 +149,7 @@ index 5c4b996..a23315b 100644
  MONTHS = 'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split()
  MONTH = '(' + '|'.join(MONTHS) + ')'
  FULL_DAY = r'(\d{1,2}) de ' + MONTH + r' de (20\d{2})'
-@@ -29,6 +33,32 @@ HOUR = re.compile(r'\b([01]\d|2[0-3]):([0-5]\d)\b')
+@@ -29,6 +35,33 @@ HOUR = re.compile(r'\b([01]\d|2[0-3]):([0-5]\d)\b')
  UNLINKED_VENUES = {
      'Biblioteca del Edificio Polivalente de Gargantilla del Lozoya': 'Gargantilla del Lozoya y Pinilla de Buitrago',
  }
@@ -174,13 +179,17 @@ index 5c4b996..a23315b 100644
 +    'centro-lectura-rozas-puerto-real': 'Rozas de Puerto Real',
 +}
 +log = logging.getLogger('pequeruta')
++REVIEWED_PROGRAM = Path(__file__).with_name('madrid_muestra_libro_revisada.json')
  
  
  def _month(name):
-@@ -83,12 +113,47 @@ def _editions(markup, today, stories):
+@@ -83,26 +116,87 @@ def _editions(markup, today, stories):
          )
  
  
+-def collect(fetch, today):
+-    editions = [(url, stories, edition) for url, stories in PROGRAMS
+-                for edition in _editions(fetch(url), today, stories)]
 +def _portal_editions(markup, today, stories):
 +    parts = PORTAL_EDITION.split(markup)
 +    if len(parts) == 1:
@@ -214,9 +223,21 @@ index 5c4b996..a23315b 100644
 +        return ''
 +
 +
- def collect(fetch, today):
--    editions = [(url, stories, edition) for url, stories in PROGRAMS
--                for edition in _editions(fetch(url), today, stories)]
++def _plan(source, stories, identifier, town, venue, start, end, hour, price):
++    return {
++        'id': f'agenda-madrid-muestra-{identifier}',
++        'title': 'Cuentacuentos de la Muestra del Libro Infantil y Juvenil' if stories
++                 else 'Muestra del Libro Infantil y Juvenil',
++        'description': 'Sesión de animación a la lectura con cuentos de la muestra.' if stories
++                       else 'Exposición de libros infantiles y juveniles. Consulta el horario de apertura de la biblioteca.',
++        'date': start, 'dateEnd': end, 'time': hour, 'venue': venue,
++        'municipality': town, 'province': 'Madrid', 'source': source, 'setting': 'interior',
++        'category': 'cultura', 'image': 'theater' if stories else 'museum', 'price': price,
++        'ageMin': None if stories else 0, 'ageMax': None if stories else 16,
++    }
++
++
++def _collect_live(fetch, today):
 +    editions = []
 +    for url, stories in PROGRAMS:
 +        source, rows = _program(fetch, today, url, stories)
@@ -228,6 +249,107 @@ index 5c4b996..a23315b 100644
      plans = []
      for source, stories, (identifier, (start, end, hour), venue, center, price) in editions:
          town = towns.get(center) or UNLINKED_VENUES.get(venue)
+         if not town:
+             continue
+-        plans.append({
+-            'id': f'agenda-madrid-muestra-{identifier}',
+-            'title': 'Cuentacuentos de la Muestra del Libro Infantil y Juvenil' if stories
+-                     else 'Muestra del Libro Infantil y Juvenil',
+-            'description': 'Sesión de animación a la lectura con cuentos de la muestra.' if stories
+-                           else 'Exposición de libros infantiles y juveniles. Consulta el horario de apertura de la biblioteca.',
+-            'date': start.isoformat(), 'dateEnd': end.isoformat(), 'time': hour,
+-            'venue': venue, 'municipality': town, 'province': 'Madrid', 'source': source,
+-            'setting': 'interior', 'category': 'cultura', 'image': 'theater' if stories else 'museum',
+-            'price': price, 'ageMin': None if stories else 0, 'ageMax': None if stories else 16,
+-        })
++        plans.append(_plan(source, stories, identifier, town, venue, start.isoformat(), end.isoformat(), hour, price))
+     return plans
++
++
++def collect(fetch, today):
++    try:
++        return _collect_live(fetch, today)
++    except (OSError, ValueError) as error:
++        reviewed = json.loads(REVIEWED_PROGRAM.read_text(encoding='utf-8'))
++        verification = reviewed['verifiedOn']
++        if today.isoformat() < verification:
++            raise
++        plans = [
++            {**_plan(reviewed['sources'][group], group == 'stories', identifier, town, venue, start, end, hour, price),
++             'verifiedOn': verification}
++            for group, rows in reviewed['editions'].items()
++            for identifier, town, venue, start, end, hour, price in rows
++            if end >= today.isoformat() and start <= (today + timedelta(days=120)).isoformat()
++        ]
++        if plans:
++            log.warning('Muestra del Libro: se publican %d fichas revisadas tras fallar la consulta: %s',
++                        len(plans), error)
++            return plans
++        raise
+diff --git a/scripts/sources/madrid_muestra_libro_revisada.json b/scripts/sources/madrid_muestra_libro_revisada.json
+new file mode 100644
+index 0000000..5e7d5df
+--- /dev/null
++++ b/scripts/sources/madrid_muestra_libro_revisada.json
+@@ -0,0 +1,58 @@
++{
++  "verifiedOn": "2026-12-10",
++  "sources": {
++    "exhibition": "https://www.comunidad.madrid/portal-lector/actividad/2026/41a-muestra-libro-infantil-juvenil-exposicion-itinerante",
++    "stories": "https://www.comunidad.madrid/portal-lector/actividad/2026/cuentacuentos-41a-muestra-libro-infantil-juvenil"
++  },
++  "editions": {
++    "exhibition": [
++      ["593516", "Buitrago del Lozoya", "Biblioteca Municipal \"Eugenio Arias\"", "2026-12-03", "2026-12-16", "", 0],
++      ["593518", "Perales de Tajuña", "Centro de Lectura de Perales de Tajuña", "2026-12-03", "2026-12-16", "", 0],
++      ["593519", "San Martín de Valdeiglesias", "Biblioteca Municipal \"Miguel Hernández\" (San Martín de Valdeiglesias)", "2026-12-03", "2026-12-16", "", 0],
++      ["593520", "Villaviciosa de Odón", "Biblioteca Municipal \"Luis de Góngora\"", "2026-12-03", "2026-12-16", "", 0],
++      ["593517", "Madrid", "Biblioteca Pública Municipal \"María Zambrano\"", "2026-12-11", "2026-12-30", "", 0],
++      ["594538", "Olmeda de las Fuentes", "Centro de Lectura de Olmeda de las Fuentes", "2026-12-17", "2026-12-30", "", 0],
++      ["594539", "Pedrezuela", "Biblioteca Municipal de Pedrezuela", "2026-12-17", "2026-12-30", "", 0],
++      ["594540", "Rozas de Puerto Real", "Centro de Lectura de Rozas de Puerto Real", "2026-12-17", "2026-12-30", "", 0],
++      ["597412", "Madrid", "Biblioteca Pública Municipal \"Ángel González\"", "2026-12-31", "2027-01-20", "", 0],
++      ["597413", "Colmenarejo", "Biblioteca Municipal de Colmenarejo", "2027-01-14", "2027-01-20", "", 0],
++      ["597414", "Tielmes", "Biblioteca Municipal de Tielmes", "2027-01-14", "2027-01-20", "", 0],
++      ["597415", "La Cabrera", "Biblioteca del Centro Comarcal de Humanidades \"Cardenal Gonzaga\". Sierra Norte", "2027-01-14", "2027-01-27", "", 0],
++      ["597416", "Móstoles", "Biblioteca Municipal \"Almudena Grandes\" (Móstoles)", "2027-01-14", "2027-01-27", "", 0],
++      ["599843", "Cobeña", "Biblioteca Municipal de Cobeña", "2027-01-21", "2027-01-27", "", 0],
++      ["599844", "Navacerrada", "Biblioteca Municipal de Navacerrada", "2027-01-21", "2027-01-27", "", 0],
++      ["599845", "Madrid", "Biblioteca Pública Miguel Hernández (Puente de Vallecas)", "2027-01-21", "2027-02-03", "", 0],
++      ["600894", "El Boalo", "Biblioteca Municipal \"Carmen Martín Gaite\" (El Boalo)", "2027-01-28", "2027-02-03", "", 0],
++      ["600895", "Gargantilla del Lozoya y Pinilla de Buitrago", "Biblioteca del Edificio Polivalente de Gargantilla del Lozoya", "2027-01-28", "2027-02-03", "", 0],
++      ["600896", "Paracuellos de Jarama", "Biblioteca Municipal de Paracuellos de Jarama", "2027-01-28", "2027-02-03", "", 0],
++      ["600897", "Griñón", "Biblioteca Municipal \"Casa de la Cultura\"", "2027-01-28", "2027-02-10", "", 0],
++      ["602136", "Algete", "Biblioteca Municipal \"Miguel de Cervantes\" (Algete)", "2027-02-04", "2027-02-10", "", 0],
++      ["602137", "Majadahonda", "Biblioteca Municipal \"Francisco Umbral\"", "2027-02-04", "2027-02-10", "", 0],
++      ["602138", "Miraflores de la Sierra", "Biblioteca Municipal de Miraflores de la Sierra", "2027-02-04", "2027-02-10", "", 0],
++      ["602139", "Madrid", "Biblioteca Pública Municipal \"David Gistau\"", "2027-02-04", "2027-02-17", "", 0]
++    ],
++    "stories": [
++      ["593525", "Buitrago del Lozoya", "Biblioteca Municipal \"Eugenio Arias\"", "2026-12-10", "2026-12-10", "17:30", 0],
++      ["593526", "Madrid", "Biblioteca Pública Municipal \"María Zambrano\"", "2026-12-15", "2026-12-15", "17:30", 0],
++      ["594541", "Pedrezuela", "Biblioteca Municipal de Pedrezuela", "2026-12-18", "2026-12-18", "17:30", 0],
++      ["594542", "Olmeda de las Fuentes", "Centro de Lectura de Olmeda de las Fuentes", "2026-12-21", "2026-12-21", "12:00", 0],
++      ["594543", "Rozas de Puerto Real", "Centro de Lectura de Rozas de Puerto Real", "2026-12-23", "2026-12-23", "18:00", 0],
++      ["597417", "Madrid", "Biblioteca Pública Municipal \"Ángel González\"", "2027-01-14", "2027-01-14", "17:00", 0],
++      ["597418", "La Cabrera", "Biblioteca del Centro Comarcal de Humanidades \"Cardenal Gonzaga\". Sierra Norte", "2027-01-14", "2027-01-14", "17:00", 0],
++      ["597419", "Colmenarejo", "Biblioteca Municipal de Colmenarejo", "2027-01-14", "2027-01-14", "18:30", 0],
++      ["597420", "Móstoles", "Biblioteca Municipal \"Almudena Grandes\" (Móstoles)", "2027-01-15", "2027-01-15", "18:00", 0],
++      ["597421", "Tielmes", "Biblioteca Municipal de Tielmes", "2027-01-15", "2027-01-15", "17:50", 0],
++      ["599838", "Cobeña", "Biblioteca Municipal de Cobeña", "2027-01-22", "2027-01-22", "18:00", 0],
++      ["599839", "Navacerrada", "Biblioteca Municipal de Navacerrada", "2027-01-23", "2027-01-23", "17:30", 0],
++      ["599840", "Madrid", "Biblioteca Pública Miguel Hernández (Puente de Vallecas)", "2027-01-27", "2027-01-27", "17:30", 0],
++      ["600898", "Gargantilla del Lozoya y Pinilla de Buitrago", "Biblioteca del Edificio Polivalente de Gargantilla del Lozoya", "2027-01-28", "2027-01-28", "18:00", 0],
++      ["600899", "Paracuellos de Jarama", "Biblioteca Municipal de Paracuellos de Jarama", "2027-01-28", "2027-01-28", "17:30", 0],
++      ["600900", "El Boalo", "Biblioteca Municipal \"Carmen Martín Gaite\" (El Boalo)", "2027-01-29", "2027-01-29", "17:00", 0],
++      ["602142", "Algete", "Biblioteca Municipal \"Miguel de Cervantes\" (Algete)", "2027-02-04", "2027-02-04", "17:30", 0],
++      ["602143", "Majadahonda", "Biblioteca Municipal \"Francisco Umbral\"", "2027-02-04", "2027-02-04", "18:00", 0],
++      ["602144", "Miraflores de la Sierra", "Biblioteca Municipal de Miraflores de la Sierra", "2027-02-04", "2027-02-04", "18:00", 0],
++      ["600901", "Griñón", "Biblioteca Municipal \"Casa de la Cultura\"", "2027-02-05", "2027-02-05", "18:00", 0],
++      ["602145", "Madrid", "Biblioteca Pública Municipal \"David Gistau\"", "2027-02-05", "2027-02-05", "18:00", 0]
++    ]
++  }
++}
 diff --git a/scripts/sources/ocio_pueblos.py b/scripts/sources/ocio_pueblos.py
 new file mode 100644
 index 0000000..bc25df1
@@ -446,10 +568,10 @@ index 0000000..bc25df1
 +    return plans
 diff --git a/scripts/sources/recuperacion_madrid_norte.py b/scripts/sources/recuperacion_madrid_norte.py
 new file mode 100644
-index 0000000..5ca8036
+index 0000000..68d560c
 --- /dev/null
 +++ b/scripts/sources/recuperacion_madrid_norte.py
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,180 @@
 +"""Planes familiares con ficha local en siete municipios de Madrid."""
 +import re
 +from datetime import date
@@ -464,8 +586,8 @@ index 0000000..5ca8036
 +PERMANENT = {
 +    'alcala_cervantes': {
 +        'title': 'Museo Casa Natal de Cervantes', 'municipality': 'Alcalá de Henares',
-+        'source': 'https://www.comunidad.madrid/centros/museo-casa-natal-cervantes',
-+        'evidence': r'entrada al Museo Casa Natal de Cervantes\s+es gratuita',
++        'source': 'https://museocasanataldecervantes.org/informacion-general/',
++        'evidence': r'Entrada y actividades gratuitas',
 +        'venue': 'Museo Casa Natal de Cervantes, calle Mayor, 48', 'price': 0,
 +        'description': 'Visita a una casa del Siglo de Oro con salas que recrean cómo se vivía en los siglos XVI y XVII.',
 +        'category': 'cultura', 'setting': 'interior', 'image': 'museum',
@@ -480,11 +602,19 @@ index 0000000..5ca8036
 +    },
 +    'colmenarejo_ermita': {
 +        'title': 'Área recreativa La Ermita', 'municipality': 'Colmenarejo',
-+        'source': 'https://www.comunidad.madrid/medio-ambiente/parque-regional-curso-medio-rio-guadarrama-su-entorno',
-+        'evidence': r'Área Recreativa 30\s*:\s*La Ermita\s*\(Colmenarejo\)',
-+        'venue': 'Área recreativa La Ermita, acceso por la Cañada Real', 'price': 0,
-+        'description': 'Paseo y merienda en un encinar del parque regional con mesas de pícnic y vistas de la sierra.',
++        'source': 'https://www.lineaverde.app/lv/comunicaciones.asp?comunicacion=153311&lng=&page=0',
++        'evidence': r'Área Recreativa nº 30 Ermita de Colmenarejo.{0,420}Calle Cañada Real',
++        'venue': 'Área recreativa La Ermita, acceso por la calle Cañada Real',
++        'description': 'Paseo en la zona recreativa del parque regional del río Guadarrama. El Ayuntamiento señala el acceso por la calle Cañada Real.',
 +        'category': 'naturaleza', 'setting': 'exterior', 'image': 'forest',
++    },
++    'colmenarejo_biblioteca': {
++        'title': 'Lectura en la sección infantil de Colmenarejo', 'municipality': 'Colmenarejo',
++        'source': 'https://gestiona.comunidad.madrid/directorio_publicacion/comunidades/registro.cmd?id=112',
++        'evidence': r'Biblioteca Municipal de Colmenarejo.{0,2500}Forma de acceso: Acceso libre',
++        'venue': 'Biblioteca Municipal de Colmenarejo, calle Inmaculada, 2', 'price': 0,
++        'description': 'Lectura en familia en la sección infantil de la biblioteca pública. Consulta el horario de vacaciones en la ficha.',
++        'category': 'cultura', 'setting': 'interior', 'image': 'museum', 'lat': 40.559953, 'lon': -4.017408,
 +    },
 +    'boalo_ermita': {
 +        'title': 'Paseo y pícnic junto a la ermita de San Isidro', 'municipality': 'El Boalo',
@@ -566,7 +696,7 @@ index 0000000..5ca8036
 +    },
 +    'colmenarejo_navidad': {
 +        'title': 'Talleres infantiles y visita de Papá Noel', 'municipality': 'Colmenarejo',
-+        'source': 'https://www.ayto-colmenarejo.com/?p=31697',
++        'source': 'https://aytocolmenarejo.com/?p=31697',
 +        'evidence': r'24 de diciembre.{0,200}talleres infantiles de Navidad.{0,200}11[.:]30.{0,250}13 h.{0,300}Sala Multiusos de la Plaza de la Constitución',
 +        'venue': 'Sala Multiusos, Plaza de la Constitución', 'time': '11:30', 'dates': ['2026-12-24'],
 +        'description': 'Taller infantil para decorar adornos, posavasos o calcetines navideños. Papá Noel llega a las 13:00.',
@@ -1104,7 +1234,7 @@ index 0000000..1e5e366
 +        raise ValueError(f'No se puede confirmar la información publicada de {entry["name"]}')
 +    return plans
 diff --git a/scripts/update_agendas.py b/scripts/update_agendas.py
-index fa7a9d1..81e59a7 100644
+index fa7a9d1..d6f84d1 100644
 --- a/scripts/update_agendas.py
 +++ b/scripts/update_agendas.py
 @@ -31,6 +31,8 @@ from sources import expansion_este, expansion_norte, expansion_sur_canarias, via
@@ -1134,3 +1264,12 @@ index fa7a9d1..81e59a7 100644
  ):
      group = entries()
      SOURCES.update(group)
+@@ -448,6 +454,8 @@ def update(keys=None, snapshot=SNAPSHOT, moment=None):
+                 status = {'status': 'ok', 'lastSuccessAt': now, 'lastAttemptAt': now, 'plans': events}
+                 log.info('%s: %d planes publicados', key, len(events))
+             kind = {'kind': classification[0]} if classification else {}
++            if not classification and status['plans'] and all(plan.get('verifiedOn') for plan in status['plans']):
++                kind = {'kind': 'reviewed'}
+             published[key] = {'name': label, 'url': url, **kind, **status}
+         payload = {'schema': SCHEMA, 'generatedAt': now,
+                    'sources': {key: published[key] for key in SOURCES if key in published}}
