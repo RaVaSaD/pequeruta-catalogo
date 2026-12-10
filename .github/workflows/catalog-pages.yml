@@ -40,6 +40,9 @@ jobs:
               git -C "$source_root" apply "$patch"
             fi
           fi
+          if [ ! -f "$source_root/scripts/sources/vias_verdes.py" ]; then
+            git -C "$source_root" apply "$GITHUB_WORKSPACE/.github/catalog-patches/expansion-nacional.patch"
+          fi
           test -f "$source_root/scripts/publish_catalog.py"
           printf 'root=%s\n' "$source_root" >> "$GITHUB_OUTPUT"
       - name: Consultar la dirección de Pages
