@@ -77,6 +77,8 @@ jobs:
                   raise ValueError('Catálogo demasiado grande')
               catalog = json.loads(raw)
               validate_catalog(catalog)
+              if catalog.get("districtVersion") != 1:
+                  raise ValueError("El catálogo existente no incorpora todavía los distritos")
               generated = read_instant(catalog['generatedAt']).astimezone(madrid)
               noon = datetime.now(madrid).replace(hour=12, minute=0, second=0, microsecond=0)
               sys.exit(0 if generated.date() == noon.date() and generated >= noon else 1)
@@ -92,8 +94,221 @@ jobs:
           python3 scripts/publish_catalog.py --previous-url "$catalog_url" --output "$RUNNER_TEMP/pequeruta-pages/official-plans.json"
           printf 'Catálogo HTTPS: %s\n' "$catalog_url"
           # Pages requiere un documento de entrada en la raíz.
-          printf '%s\n' '<!doctype html><html lang="es"><meta charset="utf-8"><title>Catálogo de PequeRuta</title><a href="./official-plans.json">Catálogo JSON</a></html>' > "$RUNNER_TEMP/pequeruta-pages/index.html"
+          printf '%s\n' '<!doctype html><html lang="es"><meta charset="utf-8"><title>Catálogo de PequeRuta</title><p><a href="./official-plans.json">Catálogo JSON</a></p><p><a href="https://www.ine.es/dyngs/DAB/es/index.htm?cid=1389">Seccionado cedido por el Instituto Nacional de Estadística (01-01-2026)</a> · <a href="https://www.ine.es/aviso_legal/">Condiciones de reutilización</a></p></html>' > "$RUNNER_TEMP/pequeruta-pages/index.html"
           echo 'publish=true' >> "$GITHUB_OUTPUT"
+      - name: Preparar Python para clasificar los distritos
+        if: steps.catalog.outputs.publish == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Incorporar distritos oficiales al catálogo
+        if: steps.catalog.outputs.publish == 'true'
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          catalog="$RUNNER_TEMP/pequeruta-pages/official-plans.json"
+          seccionado="$RUNNER_TEMP/ine-seccionado-2026.zip"
+          if curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --max-time 90 --max-filesize 78643200 --retry 2 \
+              'https://www.ine.es/prodyser/cartografia/seccionado_2026.zip' --output "$seccionado" \
+              && printf '%s  %s\n' '3132a7ea07eaf6183b59f66bfbbf7d379662e9cf2759284358e88cedcc035ed2' "$seccionado" | sha256sum --check \
+              && python3 -m pip install --disable-pip-version-check --only-binary=:all: \
+                pyshp==2.3.1 pyproj==3.6.1 shapely==2.0.7 numpy==2.0.2
+          then
+            python3 - "$catalog" "$seccionado" <<'PY' || echo "::warning::No se pudieron asignar los distritos. Se publicará el catálogo de planes."
+          from collections import defaultdict
+          from datetime import datetime
+          from io import BytesIO
+          import json
+          from math import isfinite
+          from pathlib import Path
+          import re
+          import sys
+          from tempfile import TemporaryDirectory
+          import unicodedata
+          from zipfile import ZipFile
+          from zoneinfo import ZoneInfo
+          
+          from pyproj import Transformer
+          import shapefile
+          from shapely import make_valid
+          from shapely.geometry import Point, Polygon, shape
+          
+          # Municipios ya cubiertos por la cartografía municipal de PequeRuta.
+          # Los distritos censales son respaldo y no deben sustituir sus distritos municipales.
+          # Referencias municipales verificadas por recinto o coordenada exacta.
+          municipal = json.loads("""
+          {
+              "alacant alicante|alicante": {"venue":{"taka fun park playa de san juan":"Distrito 4"},"coordinates":{}},
+              "alcala de henares|madrid": {"venue":{"ciudad deportiva el juncal":"Distrito II","junta municipal del distrito ii":"Distrito II","junta municipal del distrito iv":"Distrito IV"},"coordinates":{}},
+              "alcobendas|madrid": {"venue":{"centro cultural anabel segura":"Urbanizaciones","centro cultural pablo iglesias":"Centro","centro de arte alcobendas":"Centro","centro de ocio diversia":"Urbanizaciones","heron city diversia":"Urbanizaciones","muncyt sala patrimonio":"Centro","muncyt":"Centro","sala de exposiciones temporales del muncyt":"Centro","teatro auditorio ciudad de alcobendas":"Norte"},"coordinates":{}},
+              "alcorcon|madrid": {"venue":{"junta municipal de distrito ensanche sur":"Ensanche Sur","teatro buero vallejo":"Casco Antiguo","teatro municipal buero vallejo":"Casco Antiguo"},"coordinates":{}},
+              "almeria|almeria": {"venue":{"centro comercial torrecardenas":"Levante Norte"},"coordinates":{}},
+              "badalona|barcelona": {"venue":{"biblioteca sant roc":"Districte 6"},"coordinates":{"41.43648,2.22914":"Districte 6","41.44437,2.21964":"Districte 4","41.44519,2.24678":"Districte 1","41.44896,2.24927":"Districte 1","41.44899,2.24933":"Districte 1","41.44967,2.22966":"Districte 2","41.44981,2.24668":"Districte 1","41.44981,2.24669":"Districte 1","41.45638,2.25723":"Districte 1"}},
+              "barcelona|barcelona": {"venue":{},"coordinates":{"41.35567,2.14257":"Sants-Montjuïc","41.37054,2.15727":"Sants-Montjuïc","41.37059,2.14753":"Sants-Montjuïc","41.37401,2.17326":"Sants-Montjuïc","41.37472,2.17046":"Sants-Montjuïc","41.37479,2.16464":"Sants-Montjuïc","41.37479,2.17033":"Sants-Montjuïc","41.37516,2.14385":"Sants-Montjuïc","41.37778,2.12176":"Les Corts","41.37835,2.16250":"Eixample","41.38020,2.17329":"Ciutat Vella","41.38070,2.18552":"Ciutat Vella","41.38080,2.18587":"Ciutat Vella","41.38170,2.17290":"Ciutat Vella","41.38178,2.17330":"Ciutat Vella","41.38245,2.17357":"Ciutat Vella","41.38403,2.16303":"Eixample","41.38415,2.17069":"Ciutat Vella","41.38543,2.12967":"Les Corts","41.38650,2.17617":"Ciutat Vella","41.38679,2.13252":"Les Corts","41.38690,2.15205":"Eixample","41.38742,2.18173":"Ciutat Vella","41.38758,2.17531":"Ciutat Vella","41.38770,2.18200":"Ciutat Vella","41.39280,2.19850":"Sant Martí","41.39366,2.16475":"Eixample","41.39391,2.12119":"Sarrià-Sant Gervasi","41.39469,2.17149":"Eixample","41.39557,2.16907":"Eixample","41.39790,2.14559":"Sarrià-Sant Gervasi","41.39819,2.14847":"Sarrià-Sant Gervasi","41.39863,2.18530":"Eixample","41.39901,2.14040":"Sarrià-Sant Gervasi","41.39903,2.18503":"Eixample","41.40001,2.12212":"Sarrià-Sant Gervasi","41.40005,2.11993":"Sarrià-Sant Gervasi","41.40050,2.16393":"Gràcia","41.40095,2.15628":"Gràcia","41.40149,2.15818":"Gràcia","41.40321,2.13132":"Sarrià-Sant Gervasi","41.40410,2.17980":"Eixample","41.40528,2.13821":"Sarrià-Sant Gervasi","41.40537,2.13531":"Sarrià-Sant Gervasi","41.40548,2.19149":"Sant Martí","41.40580,2.13588":"Sarrià-Sant Gervasi","41.40635,2.13416":"Sarrià-Sant Gervasi","41.40728,2.15557":"Gràcia","41.40913,2.15206":"Gràcia","41.40991,2.16399":"Gràcia","41.41008,2.14169":"Sarrià-Sant Gervasi","41.41180,2.13922":"Sarrià-Sant Gervasi","41.41539,2.10255":"Sarrià-Sant Gervasi","41.41608,2.17336":"Horta-Guinardó","41.41647,2.17208":"Horta-Guinardó","41.41649,2.21181":"Sant Martí","41.41694,2.18493":"Sant Andreu","41.41819,2.18567":"Sant Andreu","41.41861,2.14992":"Gràcia","41.41917,2.09789":"Sarrià-Sant Gervasi","41.42267,2.14457":"Horta-Guinardó","41.42371,2.19193":"Sant Andreu","41.42401,2.17944":"Sant Andreu","41.42485,2.15736":"Horta-Guinardó","41.42609,2.19301":"Sant Andreu","41.42690,2.13746":"Horta-Guinardó","41.42733,2.17493":"Nou Barris","41.43088,2.18941":"Sant Andreu","41.43234,2.18810":"Sant Andreu","41.43279,2.16072":"Horta-Guinardó","41.43410,2.17920":"Nou Barris","41.43699,2.16915":"Nou Barris","41.44171,2.17993":"Nou Barris","41.44378,2.16432":"Nou Barris","41.44629,2.20029":"Sant Andreu","41.45016,2.19071":"Sant Andreu","41.45162,2.19119":"Sant Andreu","41.45297,2.18804":"Nou Barris","41.46070,2.17837":"Nou Barris"}},
+              "bilbao|bizkaia": {"venue":{},"coordinates":{"43.24233,-2.92477":"Ibaiondo","43.25008,-2.90824":"Begoña","43.25211,-2.93605":"Errekalde","43.25405,-2.93185":"Ibaiondo","43.25652,-2.94915":"Basurtu-Zorrotza","43.25921,-2.90155":"Otxarkoaga-Txurdinaga","43.25942,-2.93128":"Abando","43.25980,-2.93715":"Abando","43.26026,-2.92225":"Ibaiondo","43.26574,-2.91193":"Uribarri","43.26846,-2.92699":"Uribarri","43.27246,-2.95129":"Deustu","43.27687,-2.97333":"Basurtu-Zorrotza"}},
+              "burgos|burgos": {"venue":{"biblioteca publica de burgos":"Centro-Norte","biblioteca publica municipal gonzalo de berceo de burgos":"Este","biblioteca publica municipal miguel de cervantes de burgos":"Oeste"},"coordinates":{"42.34259,-3.69574":"Centro-Norte","42.34323,-3.71733":"Oeste","42.35120,-3.66392":"Este"}},
+              "caceres|caceres": {"venue":{"museo casa de los caballos":"Centro-Casco Antiguo"},"coordinates":{}},
+              "cartagena|murcia": {"venue":{"centro comercial espacio mediterraneo":"Distrito 5","museo nacional de arqueologia subacuatica arqua":"Distrito 4","tentegorra aventura":"Distrito 1"},"coordinates":{"37.59778,-0.98080":"Distrito 4"}},
+              "castello de la plana castellon de la plana|castellon": {"venue":{"calle pablo iglesias 12":"Este","centro comercial salera":"Oeste","kidom estepark":"Oeste"},"coordinates":{}},
+              "cordoba|cordoba": {"venue":{"calle lapislazuli 11":"Sureste"},"coordinates":{}},
+              "donostia san sebastian|gipuzkoa": {"venue":{},"coordinates":{"43.30586,-1.99195":"Oeste","43.30831,-1.98203":"Centro Sur","43.31697,-1.97574":"Centro Nordeste","43.31708,-1.97583":"Centro Nordeste","43.32066,-2.01024":"Oeste","43.32274,-1.98072":"Centro Sur"}},
+              "fuenlabrada|madrid": {"venue":{"centro cultural parque miraflores":"Loranca-Nuevo Versalles-Parque Miraflores","espacio municipal los arcos":"Centro-Arroyo-La Fuente","jmd loranca nuevo versalles parque miraflores":"Loranca-Nuevo Versalles-Parque Miraflores","jmd vivero hospital universidad":"Vivero-Hospital-Universidad","parque miraflores":"Loranca-Nuevo Versalles-Parque Miraflores"},"coordinates":{}},
+              "gijon|asturias": {"venue":{"centro de cultura antiguo instituto":"Centro","centro de interpretacion de la naturaleza del monte deva":"Rural","centro municipal integrado pumarin gijon sur":"Sur","jardin botanico atlantico de gijon":"Rural","teatro jovellanos":"Centro"},"coordinates":{}},
+              "granada|granada": {"venue":{"calle jose luis perez pujadas 27":"Zaidín","cortijo del conde":"Chana"},"coordinates":{}},
+              "huelva|huelva": {"venue":{"centro comercial holea":"Distrito 7","plaza h centro comercial holea":"Distrito 7"},"coordinates":{}},
+              "jerez de la frontera|cadiz": {"venue":{"centro comercial area sur":"Oeste"},"coordinates":{}},
+              "l hospitalet de llobregat|barcelona": {"venue":{},"coordinates":{"41.35188,2.11362":"Districte VI","41.35954,2.12337":"Districte III","41.36114,2.09694":"Districte I","41.36279,2.10057":"Districte I","41.36657,2.11583":"Districte I","41.36966,2.10736":"Districte IV"}},
+              "las palmas de gran canaria|las palmas": {"venue":{"centro comercial alisios":"Tamaraceite-San Lorenzo-Tenoya","centro comercial las arenas":"Isleta-Puerto-Guanarteme","teatro guiniguada":"Vegueta, Cono Sur y Tafira"},"coordinates":{}},
+              "logrono|la rioja": {"venue":{"biblioteca municipal rafael azcona":"Este","riojaforum":"Este"},"coordinates":{}},
+              "madrid|madrid": {"venue":{},"coordinates":{"40.33476,-3.70080":"Villaverde","40.34637,-3.70851":"Villaverde","40.35089,-3.69150":"Villaverde","40.35119,-3.67935":"Villaverde","40.35640,-3.69405":"Villaverde","40.36162,-3.75370":"Carabanchel","40.36677,-3.70114":"Usera","40.37116,-3.69274":"Usera","40.37417,-3.70322":"Usera","40.37738,-3.71566":"Usera","40.37959,-3.62311":"Villa de Vallecas","40.38331,-3.74206":"Carabanchel","40.38494,-3.76420":"Latina","40.38683,-3.72775":"Carabanchel","40.39131,-3.69580":"Arganzuela","40.39164,-3.71714":"Carabanchel","40.39307,-3.69901":"Arganzuela","40.39467,-3.70040":"Arganzuela","40.39496,-3.73276":"Carabanchel","40.39502,-3.66555":"Puente de Vallecas","40.39578,-3.66703":"Puente de Vallecas","40.39702,-3.67388":"Retiro","40.39707,-3.76649":"Latina","40.39787,-3.72009":"Carabanchel","40.39983,-3.62128":"Vicálvaro","40.40218,-3.60141":"Vicálvaro","40.40219,-3.67728":"Retiro","40.40242,-3.69544":"Arganzuela","40.40611,-3.64652":"Moratalaz","40.40647,-3.73270":"Latina","40.40765,-3.68899":"Retiro","40.40972,-3.65298":"Moratalaz","40.41410,-3.70986":"Centro","40.41661,-3.67959":"Retiro","40.41799,-3.68961":"Retiro","40.41818,-3.67738":"Retiro","40.41907,-3.68405":"Retiro","40.42023,-3.62181":"San Blas - Canillejas","40.42207,-3.66296":"Salamanca","40.42328,-3.68822":"Salamanca","40.42343,-3.65183":"Ciudad Lineal","40.42393,-3.71467":"Moncloa - Aravaca","40.42577,-3.70085":"Centro","40.42581,-3.69879":"Centro","40.42586,-3.68960":"Salamanca","40.42664,-3.69972":"Centro","40.42741,-3.70954":"Centro","40.43199,-3.67093":"Salamanca","40.43224,-3.73666":"Moncloa - Aravaca","40.43329,-3.61057":"San Blas - Canillejas","40.43372,-3.71045":"Chamberí","40.43645,-3.63729":"Ciudad Lineal","40.43666,-3.61135":"San Blas - Canillejas","40.43980,-3.72880":"Moncloa - Aravaca","40.44043,-3.69021":"Chamartín","40.44209,-3.68615":"Chamartín","40.44477,-3.61291":"San Blas - Canillejas","40.44683,-3.57274":"San Blas - Canillejas","40.44811,-3.67623":"Chamartín","40.44834,-3.67620":"Chamartín","40.45750,-3.71054":"Tetuán","40.45868,-3.78635":"Moncloa - Aravaca","40.45908,-3.70025":"Tetuán","40.46056,-3.59375":"Barajas","40.46089,-3.65437":"Hortaleza","40.46301,-3.58769":"Barajas","40.46315,-3.57947":"Barajas","40.46551,-3.65059":"Hortaleza","40.46678,-3.71956":"Moncloa - Aravaca","40.46745,-3.68461":"Chamartín","40.46903,-3.69766":"Tetuán","40.47682,-3.64205":"Hortaleza","40.48026,-3.72147":"Fuencarral - El Pardo","40.48107,-3.69335":"Fuencarral - El Pardo","40.49042,-3.65536":"Hortaleza","40.49082,-3.72161":"Fuencarral - El Pardo","40.51571,-3.68605":"Fuencarral - El Pardo","40.51967,-3.77791":"Fuencarral - El Pardo"}},
+              "malaga|malaga": {"venue":{},"coordinates":{"36.72146,-4.42009":"Centro","36.72890,-4.41818":"Centro"}},
+              "mostoles|madrid": {"venue":{"biblioteca municipal almudena grandes mostoles":"Centro","teatro el soto":"Oeste"},"coordinates":{}},
+              "murcia|murcia": {"venue":{"ayuntamiento de murcia":"Centro Este","centro escenico pupaclown":"Norte","espacio joven 585":"Santa María De Gracia - San Antonio","filmoteca regional francisco rabal":"Centro Este","glorieta de espana":"Centro Este","la fica":"Este","plaza circular":"La Flota - Vista Alegre","plaza de la torrecilla":"Centro Oeste","plaza de san bartolome":"Centro Este","plaza del cardenal belluga":"Centro Este","teatro circo":"Centro Este"},"coordinates":{}},
+              "palma|illes balears": {"venue":{"es baluard museu":"Centre","la llotja de palma":"Centre"},"coordinates":{}},
+              "rubi|barcelona": {"venue":{},"coordinates":{"41.49251,2.03135":"Centre"}},
+              "sabadell|barcelona": {"venue":{},"coordinates":{"41.52995,2.11967":"Districte 6","41.54653,2.11450":"Districte 1","41.54942,2.12872":"Districte 7","41.57066,2.09139":"Districte 3"}},
+              "san cristobal de la laguna|santa cruz de tenerife": {"venue":{"avenida de taco 136":"Distrito III"},"coordinates":{}},
+              "santa cruz de tenerife|santa cruz de tenerife": {"venue":{"espacio la granja":"Salud-La Salle"},"coordinates":{}},
+              "sevilla|sevilla": {"venue":{"centro civico sevilla este":"Este - Alcosa - Torreblanca","centro civico tejar del mellizo":"Los Remedios","centro comercial lagoh":"Bellavista - La Palmera","isla magica":"Triana"},"coordinates":{"37.38393,-5.97497":"Nervión","37.39216,-6.01443":"Triana"}},
+              "terrassa|barcelona": {"venue":{},"coordinates":{"41.56285,2.00993":"Districte 1","41.56395,2.00435":"Districte 4","41.56405,2.01101":"Districte 1","41.56456,2.02942":"Districte 2","41.56501,2.01973":"Districte 1","41.56527,2.01941":"Districte 1","41.56608,2.00684":"Districte 1","41.57731,2.02610":"Districte 6"}},
+              "toledo|toledo": {"venue":{"biblioteca de castilla la mancha cuesta de carlos v":"Casco Histórico","biblioteca de castilla la mancha":"Casco Histórico","calle rio boladiez 34":"Santa María de Benquerencia","museo sefardi":"Casco Histórico","salon de actos de la biblioteca de clm":"Casco Histórico","sould park bowling cc luz del tajo":"Santa María de Benquerencia"},"coordinates":{"39.85562,-4.02936":"Casco Histórico"}},
+              "valencia|valencia": {"venue":{},"coordinates":{"39.47257,-0.37442":"Ciutat Vella","39.48288,-0.35118":"Benimaclet"}},
+              "viladecans|barcelona": {"venue":{},"coordinates":{"41.31319,2.01487":"Districte 3","41.31459,2.01322":"Districte 3","41.31476,2.01327":"Districte 3","41.31516,2.01351":"Districte 3","41.31600,2.02000":"Districte 1","41.31620,2.01930":"Districte 1","41.31659,2.01090":"Districte 3","41.32407,2.02847":"Districte 1"}},
+              "zaragoza|zaragoza": {"venue":{},"coordinates":{"41.63472,-0.88040":"San José","41.63477,-0.94409":"Sur","41.63835,-0.87304":"San José","41.63888,-0.89652":"Universidad","41.64317,-0.86223":"Las Fuentes","41.64517,-0.86061":"Las Fuentes","41.64534,-0.87235":"San José","41.64600,-0.87068":"Las Fuentes","41.64682,-0.88516":"Centro","41.64935,-0.87833":"Centro","41.65047,-0.90518":"Delicias","41.65158,-0.90545":"Delicias","41.65220,-0.91058":"Delicias","41.65255,-0.87733":"Casco Histórico","41.65304,-0.90655":"Delicias","41.65343,-0.87721":"Casco Histórico","41.65343,-0.88642":"Casco Histórico","41.65388,-0.87607":"Casco Histórico","41.65518,-0.87635":"Casco Histórico","41.65527,-0.87478":"Casco Histórico","41.65542,-0.88719":"Casco Histórico","41.65942,-0.94337":"Miralbueno","41.66109,-0.86260":"El Rabal","41.66186,-0.90113":"La Almozara","41.67683,-0.88909":"Actur-Rey Fernando","41.67714,-0.88646":"Actur-Rey Fernando","41.67845,-0.89107":"Actur-Rey Fernando","41.68237,-0.87152":"Actur-Rey Fernando","41.71914,-1.02745":"Distrito Rural"}}
+          }
+          """)
+          
+          
+          def normalized(value):
+              decomposed = unicodedata.normalize("NFKD", value.casefold())
+              return re.sub(r"[^a-z0-9]+", " ", "".join(c for c in decomposed if not unicodedata.combining(c))).strip()
+          
+          
+          def names(value):
+              return {normalized(part) for part in (value, *value.split("/")) if part.strip()}
+          
+          
+          def place(plan):
+              return plan["municipality"], plan["province"]
+          
+          
+          def number(value, lower, upper):
+              return type(value) in (float, int) and isfinite(value) and lower <= value <= upper
+          
+          
+          def candidates(catalog):
+              if catalog.get("schema") != 1 or not isinstance(catalog.get("sources"), dict):
+                  raise ValueError("Formato de catálogo incompatible")
+              generated = datetime.fromisoformat(catalog["generatedAt"].replace("Z", "+00:00"))
+              if generated.tzinfo is None:
+                  raise ValueError("El catálogo no indica la zona horaria de generación")
+              today = generated.astimezone(ZoneInfo("Europe/Madrid")).date().isoformat()
+              plans = [plan for source in catalog["sources"].values() for plan in source["plans"]]
+              if not plans:
+                  raise ValueError("El catálogo de planes está vacío")
+              for plan in plans:
+                  if plan.get("districtSource") == "pequeruta":
+                      plan.pop("district", None)
+                      del plan["districtSource"]
+          
+              active = [plan for plan in plans if plan.get("permanent") is True
+                        or (plan.get("dateEnd") or plan.get("date") or "") >= today]
+              official = {place(plan) for plan in active if isinstance(plan.get("district"), str) and plan["district"].strip()}
+              grouped = defaultdict(list)
+              municipal_count = 0
+              for plan in active:
+                  if isinstance(plan.get("district"), str) and plan["district"].strip():
+                      continue
+                  town, province = place(plan)
+                  key = normalized(town) + "|" + normalized(province.split("/")[0])
+                  exact = (plan.get("locationEstimated") is False and number(plan.get("lon"), -19, 5)
+                           and number(plan.get("lat"), 27, 44))
+                  known = municipal.get(key)
+                  if known is not None:
+                      venue = plan.get("venue") or ""
+                      guesses = (normalized(venue), normalized(venue.split(" · ", 1)[0]))
+                      district = next((known["venue"][name] for name in guesses if name in known["venue"]), None)
+                      if not district and exact:
+                          district = known["coordinates"].get(f'{plan["lat"]:.5f},{plan["lon"]:.5f}')
+                      if district:
+                          plan["district"] = district
+                          plan["districtSource"] = "pequeruta"
+                          municipal_count += 1
+                  elif (town, province) not in official and exact:
+                      grouped[town, province].append(plan)
+              return grouped, municipal_count
+          
+          
+          def read_sections(reader, cities):
+              aliases = defaultdict(set)
+              for town, province in cities:
+                  for town_key in names(town):
+                      for province_key in names(province):
+                          aliases[town_key, province_key].add((town, province))
+              sections = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+              for record in reader.iterRecords(fields=("NMUN", "NPRO", "CUMUN", "CDIS")):
+                  matches = {city for town in names(record.NMUN) for province in names(record.NPRO)
+                             for city in aliases.get((town, province), ())}
+                  if len(matches) == 1 and re.fullmatch(r"[0-9]{2}", record.CDIS) and record.CDIS != "00":
+                      sections[matches.pop()][record.CUMUN][record.CDIS].append(record.oid)
+              for city, municipalities in sections.items():
+                  if len(municipalities) == 1:
+                      districts = next(iter(municipalities.values()))
+                      if len(districts) > 1:
+                          yield city, districts
+          
+          
+          def polygon_parts(geometry):
+              if isinstance(geometry, Polygon) and not geometry.is_empty:
+                  return [geometry]
+              return [polygon for part in getattr(geometry, "geoms", ()) for polygon in polygon_parts(part)]
+          
+          
+          def assign(catalog, archive):
+              plans, municipal_count = candidates(catalog)
+              with ZipFile(archive) as source:
+                  files = {Path(file).suffix.lower(): file for file in source.namelist()}
+                  projection = source.read(files[".prj"]).decode()
+                  project = Transformer.from_crs("EPSG:4326", projection, always_xy=True).transform
+                  reader = shapefile.Reader(**{
+                      suffix: BytesIO(source.read(files["." + suffix])) for suffix in ("shp", "shx", "dbf")
+                  })
+          
+              count = 0
+              for city, districts in read_sections(reader, plans):
+                  matches = {code: [polygon for i in rows for polygon in
+                                    polygon_parts(make_valid(shape(reader.shape(i).__geo_interface__)))]
+                             for code, rows in districts.items()}
+                  for plan in plans[city]:
+                      point = Point(*project(plan["lon"], plan["lat"]))
+                      codes = [code for code, sections in matches.items()
+                               if any(section.covers(point) for section in sections)]
+                      if len(codes) == 1:
+                          plan["district"] = f"Distrito censal {codes[0]}"
+                          plan["districtSource"] = "pequeruta"
+                          count += 1
+              catalog["districtVersion"] = 1
+              return count, municipal_count
+          
+          
+          path = Path(sys.argv[1])
+          catalog = json.loads(path.read_text(encoding="utf-8"))
+          count, municipal_count = assign(catalog, sys.argv[2])
+          payload = (json.dumps(catalog, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode()
+          if len(payload) > 12 * 1024 * 1024:
+              raise ValueError("El catálogo supera el límite de descarga de Android")
+          with TemporaryDirectory(dir=path.parent) as directory:
+              pending = Path(directory) / path.name
+              pending.write_bytes(payload)
+              pending.chmod(path.stat().st_mode & 0o777)
+              pending.replace(path)
+          print(f"{count} planes vigentes con distrito censal del INE y {municipal_count} con distrito municipal verificado.")
+          PY
+          else
+            echo "::warning::No se pudo preparar la cartografía oficial. Se publicará el catálogo de planes."
+          fi
+          test "$(wc -c < "$catalog")" -le 12582912
       - name: Empaquetar el catálogo y su enlace
         if: steps.catalog.outputs.publish == 'true'
         uses: actions/upload-pages-artifact@v4
